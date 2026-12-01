@@ -1,3 +1,38 @@
+/* Fit the calendar to the available viewport; only the time grid scrolls. */
+.app-shell:has(.movie-calendar) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+}
+
+.app-shell:has(.movie-calendar) > .app-header {
+  flex-shrink: 0;
+}
+
+.app-main:has(> .movie-calendar) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.movie-calendar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.movie-calendar > :not(.movie-calendar-scroll) {
+  flex-shrink: 0;
+}
+
+.movie-calendar > .showcase-filters {
+  max-height: 25dvh;
+  overflow: auto;
+}
+
 .movie-calendar-toolbar {
   display: flex;
   align-items: center;
@@ -8,7 +43,10 @@
 
 .movie-calendar-scroll {
   overflow: auto;
-  max-height: 75vh;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
   border: 1px solid currentColor;
   border-radius: 12px;
 }
@@ -24,8 +62,8 @@
   left: 0;
   flex: 0 0 64px;
   z-index: 3;
-  background: Canvas;
-  color: CanvasText;
+  background: var(--panel);
+  color: var(--text);
 }
 
 .movie-calendar-day {
@@ -41,8 +79,8 @@
   align-items: center;
   justify-content: center;
   height: 48px;
-  background: Canvas;
-  color: CanvasText;
+  background: var(--panel);
+  color: var(--text);
 }
 
 .movie-calendar-hour {

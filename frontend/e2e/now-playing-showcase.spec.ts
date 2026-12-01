@@ -455,8 +455,32 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
     "target",
     "_blank",
   );
+  async function assertPinnedDates(): Promise<void> {
+    const scroller = page.locator(".movie-calendar-scroll");
+    const toolbar = page.locator(".movie-calendar-toolbar");
+    const day = page.locator(".movie-calendar-day .movie-calendar-heading").first();
+    const top = await toolbar.boundingBox();
+    const before = await day.boundingBox();
+    expect(top).not.toBeNull();
+    expect(before).not.toBeNull();
+    await scroller.evaluate((element) => {
+      element.scrollTop = 400;
+    });
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const after = await day.boundingBox();
+    const toolbarAfter = await toolbar.boundingBox();
+    expect(after?.y).toBeCloseTo(before?.y ?? -100, 0);
+    expect(toolbarAfter?.y).toBeCloseTo(top?.y ?? -100, 0);
+    await expect(toolbar).toBeInViewport();
+    await expect(day).toBeInViewport();
+    await scroller.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+  }
+  await assertPinnedDates();
   await page.getByRole("button", { name: "Day", exact: true }).click();
   await expect(events).toHaveCount(3);
+  await assertPinnedDates();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByRole("button", { name: "Filter Chain" }).click();
   await page
