@@ -156,7 +156,7 @@ test("saved calendar plans show time allocation, AMC prices, and proportional tr
     "href",
     "https://www.amctheatres.com/showtimes/144169522/tickets",
   );
-  await expect(ticketBlocks.first().getByRole("link", { name: "Tickets" })).not.toHaveAttribute(
+  await expect(ticketBlocks.first().getByRole("link", { name: "Tickets" })).toHaveAttribute(
     "target",
     "_blank",
   );

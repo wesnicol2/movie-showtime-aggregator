@@ -143,7 +143,7 @@ test("calendar home and secondary navigation preserve loaded screening state", a
   await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
   expect(screeningRequestCount()).toBe(1);
 
-  await page.getByRole("button", { name: "Calendar" }).click();
+  await page.getByRole("button", { name: "Calendar", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Plan your movie week" })).toBeVisible();
   await page.getByRole("button", { name: "Showtimes" }).click();
   await expect(page.getByText("2 of 2 screenings")).toBeVisible();

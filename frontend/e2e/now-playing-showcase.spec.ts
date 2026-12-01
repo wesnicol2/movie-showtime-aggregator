@@ -442,9 +442,15 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
   await filter.getByRole("button", { name: "None" }).click();
   await filter.getByRole("checkbox", { name: "AMC" }).check();
   await filter.getByRole("button", { name: "Close filter" }).click();
-  await page.getByRole("button", { name: "View showtime calendar" }).click();
+  const alpha = page.getByTestId("showcase-movie").filter({
+    has: page.getByRole("heading", { name: "Alpha", exact: true }),
+  });
+  await expect(alpha).toContainText("3 showtimes");
+  await expect(page.getByTestId("showcase-movie")).toHaveCount(1);
+  await alpha.getByRole("button", { name: "View showtime calendar" }).click();
   const events = page.getByTestId("calendar-showtime");
   await expect(events).toHaveCount(6);
+  await expect(events.filter({ hasText: "Harkins" })).toHaveCount(0);
   await expect(events.first().getByRole("link", { name: "Tickets" })).toHaveAttribute(
     "target",
     "_blank",
@@ -458,6 +464,7 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
     .getByRole("button", { name: "All" })
     .click();
   await expect(events).toHaveCount(4);
+  await page.getByRole("button", { name: "Close filter" }).click();
   await page.getByRole("button", { name: "Back to showtimes" }).click();
   await expect(page.getByTestId("showcase-movie")).toHaveCount(1);
   await expect(page.getByTestId("showcase-movie")).toContainText("3 showtimes");

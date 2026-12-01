@@ -5,7 +5,7 @@ import { ColumnFilter } from "./components/ColumnFilter";
 import { TicketLink } from "./components/TicketLink";
 import { COLUMNS, createEmptyFilters, type Filters, filterAndSort } from "./screenings";
 import { browserDate } from "./show-date";
-import { buildShowcase, formatListedTime, type ShowcaseMovie } from "./showcase";
+import { formatListedTime, type ShowcaseMovie } from "./showcase";
 import { useAppStore } from "./store";
 import type { ColumnKey, Screening } from "./types";
 import "./movie-showtime-calendar.css";
@@ -114,11 +114,18 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
   const current = result?.key === key ? result : null;
   const movieRows = useMemo(() => {
     if (!current) return [];
-    // Reuse the showcase identity rules, including IMDb IDs for same-title films.
-    const groups = buildShowcase([movie.representative, ...movie.screenings, ...current.rows]);
-    const group = groups.find((item) => item.screenings.includes(movie.representative));
-    const fetched = new Set(current.rows);
-    return group?.screenings.filter((row) => fetched.has(row)) ?? [];
+    const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase();
+    const titles = new Set(movie.screenings.map((row) => normalize(row.movie)));
+    const imdbIds = new Set(movie.screenings.map((row) => row.imdb_id).filter(Boolean));
+    const sourceIds = new Set(movie.screenings.map((row) => row.movie_source_id).filter(Boolean));
+    const matching = current.rows.filter((row) => {
+      if (row.imdb_id && imdbIds.size) return imdbIds.has(row.imdb_id);
+      if (row.movie_source_id && sourceIds.has(row.movie_source_id)) return true;
+      return titles.has(normalize(row.movie));
+    });
+    return [
+      ...new Map(matching.map((row) => [`${row.showtime_id}|${row.advertised_start}`, row])).values(),
+    ];
   }, [current, movie]);
   const visible = filterAndSort(movieRows, filters, { key: "advertised_start", direction: "asc" });
   const columns = days.map((day) =>
