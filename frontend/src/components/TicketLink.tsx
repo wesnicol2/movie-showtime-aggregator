@@ -13,11 +13,7 @@ export function TicketLink({ screening, children = "Tickets" }: Props) {
   if (!destination) return null;
 
   return (
-    <a
-      href={destination.url}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
+    <a href={destination.url} target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   );

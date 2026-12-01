@@ -453,7 +453,10 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
   await expect(events).toHaveCount(3);
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByRole("button", { name: "Filter Chain" }).click();
-  await page.getByRole("dialog", { name: "Chain filter" }).getByRole("button", { name: "All" }).click();
+  await page
+    .getByRole("dialog", { name: "Chain filter" })
+    .getByRole("button", { name: "All" })
+    .click();
   await expect(events).toHaveCount(4);
   await page.getByRole("button", { name: "Back to showtimes" }).click();
   await expect(page.getByTestId("showcase-movie")).toHaveCount(1);
