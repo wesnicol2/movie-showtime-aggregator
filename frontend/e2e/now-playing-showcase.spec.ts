@@ -404,3 +404,58 @@ test("filter dropdowns stay fully visible near both viewport edges", async ({ pa
     await assertVisibleDropdown("Movie");
   }
 });
+
+test("movie calendar inherits filters, isolates edits, and shows the selected film across days", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00"));
+  await mockFuture(page);
+  await page.route("**/api/screenings?*", async (route) => {
+    const date = new URL(route.request().url()).searchParams.get("date") ?? "";
+    const listings =
+      date === "2026-10-12"
+        ? rows
+        : date === "2026-10-13"
+          ? rows.map((row) => ({
+              ...row,
+              showtime_id: `${row.showtime_id}-next`,
+              advertised_start: row.advertised_start.replace("2026-10-12", date),
+            }))
+          : [];
+    await route.fulfill({
+      json: {
+        date,
+        location: { zip_code: "85004", radius_miles: 15 },
+        preferences: { amc_vendor_key_set: false, omdb_api_key_set: false, amc_a_list: false },
+        screenings: listings.map((row) => ({
+          ...row,
+          amc_source_url:
+            row.chain === "AMC" ? "https://www.amctheatres.com/showtimes/144169522/tickets" : "",
+        })),
+      },
+    });
+  });
+  await page.goto("/showtimes");
+  await page.getByRole("button", { name: "Toggle screening filters" }).click();
+  await page.getByRole("button", { name: "Filter Chain" }).click();
+  const filter = page.getByRole("dialog", { name: "Chain filter" });
+  await filter.getByRole("button", { name: "None" }).click();
+  await filter.getByRole("checkbox", { name: "AMC" }).check();
+  await filter.getByRole("button", { name: "Close filter" }).click();
+  await page.getByRole("button", { name: "View showtime calendar" }).click();
+  const events = page.getByTestId("calendar-showtime");
+  await expect(events).toHaveCount(6);
+  await expect(events.first().getByRole("link", { name: "Tickets" })).toHaveAttribute(
+    "target",
+    "_blank",
+  );
+  await page.getByRole("button", { name: "Day", exact: true }).click();
+  await expect(events).toHaveCount(3);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Filter Chain" }).click();
+  await page.getByRole("dialog", { name: "Chain filter" }).getByRole("button", { name: "All" }).click();
+  await expect(events).toHaveCount(4);
+  await page.getByRole("button", { name: "Back to showtimes" }).click();
+  await expect(page.getByTestId("showcase-movie")).toHaveCount(1);
+  await expect(page.getByTestId("showcase-movie")).toContainText("3 showtimes");
+});

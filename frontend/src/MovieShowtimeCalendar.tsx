@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchScreenings } from "./api";
 import { ColumnFilter } from "./components/ColumnFilter";
 import { TicketLink } from "./components/TicketLink";
-import { browserDate } from "./show-date";
 import { COLUMNS, createEmptyFilters, type Filters, filterAndSort } from "./screenings";
+import { browserDate } from "./show-date";
 import { buildShowcase, formatListedTime, type ShowcaseMovie } from "./showcase";
 import { useAppStore } from "./store";
 import type { ColumnKey, Screening } from "./types";
@@ -17,13 +17,13 @@ interface Props {
 }
 
 function shiftDate(date: string, days: number): string {
-  const value = new Date(date + "T12:00:00Z");
+  const value = new Date(`${date}T12:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
 }
 
 function weekStart(date: string): string {
-  return shiftDate(date, -new Date(date + "T12:00:00Z").getUTCDay());
+  return shiftDate(date, -new Date(`${date}T12:00:00Z`).getUTCDay());
 }
 
 function minuteOfDay(value: string): number {
@@ -46,7 +46,7 @@ function dateLabel(date: string): string {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
-  }).format(new Date(date + "T12:00:00Z"));
+  }).format(new Date(`${date}T12:00:00Z`));
 }
 
 function placeEvents(screenings: Screening[]) {
@@ -87,7 +87,7 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
     () => Array.from({ length: mode === "week" ? 7 : 1 }, (_, i) => shiftDate(first, i)),
     [first, mode],
   );
-  const key = first + "|" + mode + "|" + revision;
+  const key = `${first}|${mode}|${revision}`;
   useEffect(() => {
     let active = true;
     // Use enriched daily responses so all existing column filters and ticket links
@@ -124,7 +124,10 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
   const columns = days.map((day) =>
     placeEvents(visible.filter((row) => row.advertised_start.slice(0, 10) === day)),
   );
-  const firstHour = Math.min(9, ...visible.map((row) => Math.floor(minuteOfDay(row.advertised_start) / 60)));
+  const firstHour = Math.min(
+    9,
+    ...visible.map((row) => Math.floor(minuteOfDay(row.advertised_start) / 60)),
+  );
   const lastHour = Math.max(
     24,
     ...visible.map((row) => Math.ceil(endMinute(row, minuteOfDay(row.advertised_start)) / 60)),
@@ -160,7 +163,10 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
         >
           ‹
         </button>
-        <strong>{dateLabel(first)}{mode === "week" ? " – " + dateLabel(shiftDate(first, 6)) : ""}</strong>
+        <strong>
+          {dateLabel(first)}
+          {mode === "week" ? ` – ${dateLabel(shiftDate(first, 6))}` : ""}
+        </strong>
         <button type="button" aria-label="Next calendar period" onClick={() => move(1)}>
           ›
         </button>
@@ -257,11 +263,11 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
                     <article
                       className="movie-calendar-event"
                       data-testid="calendar-showtime"
-                      key={screening.showtime_id + "|" + screening.advertised_start}
+                      key={`${screening.showtime_id}|${screening.advertised_start}`}
                       style={{
-                        top: (start - firstHour * 60) / 60 * hourHeight,
-                        height: Math.max(32, (end - start) / 60 * hourHeight),
-                        left: `${lane / column.lanes * 100}%`,
+                        top: ((start - firstHour * 60) / 60) * hourHeight,
+                        height: Math.max(32, ((end - start) / 60) * hourHeight),
+                        left: `${(lane / column.lanes) * 100}%`,
                         width: `${100 / column.lanes}%`,
                       }}
                     >
