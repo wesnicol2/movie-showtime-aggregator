@@ -1,0 +1,84 @@
+.movie-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.movie-calendar-scroll {
+  overflow: auto;
+  max-height: 75vh;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+
+.movie-calendar-grid {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+}
+
+.movie-calendar-axis {
+  position: sticky;
+  left: 0;
+  flex: 0 0 64px;
+  z-index: 3;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.movie-calendar-day {
+  flex: 1 0 auto;
+  border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.movie-calendar-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.movie-calendar-hour {
+  padding: 4px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.movie-calendar-track {
+  position: relative;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, currentColor 15%, transparent) 0,
+    color-mix(in srgb, currentColor 15%, transparent) 1px,
+    transparent 1px,
+    transparent 64px
+  );
+}
+
+.movie-calendar-event {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border: 2px solid Canvas;
+  border-radius: 8px;
+  background: #284d75;
+  color: white;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.movie-calendar-event a {
+  color: inherit;
+  text-decoration: underline;
+}
