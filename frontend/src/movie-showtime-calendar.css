@@ -1,0 +1,122 @@
+/* Fit the calendar to the available viewport; only the time grid scrolls. */
+.app-shell:has(.movie-calendar) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+}
+
+.app-shell:has(.movie-calendar) > .app-header {
+  flex-shrink: 0;
+}
+
+.app-main:has(> .movie-calendar) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.movie-calendar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.movie-calendar > :not(.movie-calendar-scroll) {
+  flex-shrink: 0;
+}
+
+.movie-calendar > .showcase-filters {
+  max-height: 25dvh;
+  overflow: auto;
+}
+
+.movie-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.movie-calendar-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+
+.movie-calendar-grid {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+}
+
+.movie-calendar-axis {
+  position: sticky;
+  left: 0;
+  flex: 0 0 64px;
+  z-index: 3;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.movie-calendar-day {
+  flex: 1 0 auto;
+  border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.movie-calendar-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.movie-calendar-hour {
+  padding: 4px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.movie-calendar-track {
+  position: relative;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, currentColor 15%, transparent) 0,
+    color-mix(in srgb, currentColor 15%, transparent) 1px,
+    transparent 1px,
+    transparent 64px
+  );
+}
+
+.movie-calendar-event {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border: 2px solid Canvas;
+  border-radius: 8px;
+  background: #284d75;
+  color: white;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.movie-calendar-event a {
+  color: inherit;
+  text-decoration: underline;
+}
