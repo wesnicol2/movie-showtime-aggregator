@@ -124,7 +124,9 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
       return titles.has(normalize(row.movie));
     });
     return [
-      ...new Map(matching.map((row) => [`${row.showtime_id}|${row.advertised_start}`, row])).values(),
+      ...new Map(
+        matching.map((row) => [`${row.showtime_id}|${row.advertised_start}`, row]),
+      ).values(),
     ];
   }, [current, movie]);
   const visible = filterAndSort(movieRows, filters, { key: "advertised_start", direction: "asc" });
