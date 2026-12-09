@@ -16,6 +16,7 @@ interface Props {
   futureError: boolean;
   selectedMovies: string[];
   watchedMovies: string[];
+  onOpenCalendar: (movie: ShowcaseMovie) => void;
 }
 
 function duration(minutes: number): string {
@@ -45,6 +46,7 @@ export function MovieShowcase({
   futureError,
   selectedMovies,
   watchedMovies,
+  onOpenCalendar,
 }: Props) {
   return (
     <div className="showcase-list" data-testid="movie-showcase">
@@ -194,6 +196,9 @@ export function MovieShowcase({
                   </>
                 ) : null}
               </p>
+              <button type="button" onClick={() => onOpenCalendar(movie)}>
+                View showtime calendar
+              </button>
               <details className="showcase-details">
                 <summary>View theaters and showtimes</summary>
                 <div className="showcase-theaters">

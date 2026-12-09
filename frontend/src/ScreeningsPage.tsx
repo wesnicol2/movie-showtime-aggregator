@@ -4,10 +4,11 @@ import { ColumnFilter } from "./components/ColumnFilter";
 import { MovieShowcase } from "./components/MovieShowcase";
 import { ScreeningInspector } from "./components/ScreeningInspector";
 import { ScreeningTable } from "./components/ScreeningTable";
+import { MovieShowtimeCalendar } from "./MovieShowtimeCalendar";
 import { shortAvailabilityDate, useMovieAvailability } from "./movie-availability";
 import { readDefaultSavedView, writeDefaultSavedView } from "./saved-view-defaults";
 import { COLUMNS, filterAndSort, isFilterActive } from "./screenings";
-import { buildShowcase, type ShowcaseSort, sortShowcase } from "./showcase";
+import { buildShowcase, type ShowcaseMovie, type ShowcaseSort, sortShowcase } from "./showcase";
 import {
   createSavedView,
   readSavedViews,
@@ -38,6 +39,7 @@ export function ScreeningsPage() {
   const setInspectedShowtimeId = useAppStore((state) => state.setInspectedShowtimeId);
   const applySavedView = useAppStore((state) => state.applySavedView);
   const [view, setView] = useState<"movies" | "table">("movies");
+  const [calendarMovie, setCalendarMovie] = useState<ShowcaseMovie | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openColumn, setOpenColumn] = useState<ColumnKey | null>(null);
   const [movieSort, setMovieSort] = useState<ShowcaseSort>("title");
@@ -118,6 +120,16 @@ export function ScreeningsPage() {
     const next = defaultView === selectedView ? "" : selectedView;
     writeDefaultSavedView("screenings", next || null);
     setDefaultView(next);
+  }
+
+  if (calendarMovie) {
+    return (
+      <MovieShowtimeCalendar
+        movie={calendarMovie}
+        initialFilters={filters}
+        onBack={() => setCalendarMovie(null)}
+      />
+    );
   }
 
   return (
@@ -306,6 +318,14 @@ export function ScreeningsPage() {
                 futureError={futureError}
                 selectedMovies={selectedMovies}
                 watchedMovies={watchedMovies}
+                onOpenCalendar={(movie) => {
+                  setOpenColumn(null);
+                  // Include unfiltered screenings when identifying the selected film.
+                  const fullMovie = allMovies.find((item) =>
+                    item.screenings.includes(movie.representative),
+                  );
+                  setCalendarMovie(fullMovie ?? movie);
+                }}
               />
               {movies.length === 0 ? (
                 <p className="empty-state">No movies match the current screening filters.</p>
