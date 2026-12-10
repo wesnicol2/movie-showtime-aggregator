@@ -22,7 +22,7 @@
   width: 100%;
 }
 
-.movie-calendar {
+.workspace.movie-calendar {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -99,7 +99,7 @@
   flex: 1;
   min-height: 55dvh;
   min-width: 0;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
 }
