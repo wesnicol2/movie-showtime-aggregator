@@ -235,6 +235,8 @@ Keep the spreadsheet-style power-user inspection surface behind Table, with orig
 
 The shared `ColumnFilter` positions open menus against the visible viewport rather than the narrow filter-chip trigger. Measure the current trigger and menu, clamp the popover to viewport edges, and place it above when there is insufficient room below. Keep this behavior shared by the showcase and the table; fixed left/right mobile offsets clip or detach menus when wrapping, zooming, or scrolling.
 
+The per-movie showtime calendar is a dedicated expanded day/week timeline by default. It hides the shared app header only while expanded (Show navigation restores it); its own title, dates, filters and Back to showtimes remain available. Compact controls and a 55dvh minimum timeline prevent wrapped/open filter controls from squeezing the grid into an unusably small viewport. The time axis and date headings stay sticky within the independently scrolling grid; short viewports can also scroll the page when controls need extra room.
+
 ### Showtimes table
 
 `/showtimes` is the spreadsheet-style power-user inspection surface. Do not recreate standalone filtering panels. Every displayed column is a first-class sort/filter dimension:
