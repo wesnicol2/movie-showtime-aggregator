@@ -69,6 +69,7 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
   const setDate = useAppStore((state) => state.setSelectedDate);
   const revision = useAppStore((state) => state.screeningsRevision);
   const [mode, setMode] = useState<"week" | "day">("week");
+  const [expanded, setExpanded] = useState(true);
   // Keep calendar filters independent of the Showtimes workspace and watchlist.
   const [filters, setFilters] = useState<Filters>(() => ({
     ...initialFilters,
@@ -152,16 +153,24 @@ export function MovieShowtimeCalendar({ movie, initialFilters, onBack }: Props) 
   }
 
   return (
-    <section className="workspace movie-calendar" aria-labelledby="movie-calendar-heading">
+    <section
+      className={`workspace movie-calendar${expanded ? " movie-calendar-expanded" : ""}`}
+      aria-labelledby="movie-calendar-heading"
+    >
       <div className="workspace-bar">
         <div>
           <p className="eyebrow">SHOWTIME CALENDAR</p>
           <h1 id="movie-calendar-heading">{movie.title}</h1>
           <p className="workflow-subtitle">Listed start times · theater-local time</p>
         </div>
-        <button type="button" onClick={onBack}>
-          Back to showtimes
-        </button>
+        <div className="movie-calendar-header-actions">
+          <button type="button" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "Show navigation" : "Expand calendar"}
+          </button>
+          <button type="button" onClick={onBack}>
+            Back to showtimes
+          </button>
+        </div>
       </div>
       <div className="movie-calendar-toolbar">
         <button
