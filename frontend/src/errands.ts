@@ -6,9 +6,9 @@ export const MAX_ERRANDS = 5;
 export const MAX_ERRAND_DURATION = 720;
 export const MAX_ERRAND_WINDOWS = 8;
 
-export interface RankedErrand extends MovieDayErrand {
+export type RankedErrand = MovieDayErrand & {
   scheduleMode: "fixed" | "window";
-}
+};
 
 export interface DayErrandPreferences {
   errands: RankedErrand[];

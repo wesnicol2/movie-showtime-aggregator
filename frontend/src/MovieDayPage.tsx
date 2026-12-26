@@ -501,6 +501,7 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
             priorityOrder={priorityOrder}
             errands={errands}
             planDate={responseDate}
+            homeConfigured={homeConfigured}
             screeningsByMovie={screeningByMovie}
             availability={laterAvailability}
             availabilityError={laterError}

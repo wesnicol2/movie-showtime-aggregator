@@ -13,12 +13,16 @@ import type { ErrandPlace, ErrandWindow } from "../types";
 
 interface Props {
   date: string;
+  homeConfigured: boolean;
   errand?: RankedErrand;
   onSave: (errand: RankedErrand) => void;
   onCancel: () => void;
 }
 
 type EditableWindow = ErrandWindow & { key: string };
+type SelectedLocation =
+  | (ErrandPlace & { location_kind?: "place" })
+  | { location_kind: "home"; address: "Home"; name: string };
 
 function uniqueId(): string {
   return (
@@ -30,21 +34,23 @@ function editableWindow(window: ErrandWindow = { start: "", end: "" }): Editable
   return { start: window.start.slice(0, 16), end: window.end.slice(0, 16), key: uniqueId() };
 }
 
-export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
+export function ErrandEditor({ date, homeConfigured, errand, onSave, onCancel }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ErrandPlace[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [place, setPlace] = useState<ErrandPlace | null>(
+  const [place, setPlace] = useState<SelectedLocation | null>(
     errand
-      ? {
-          name: errand.name,
-          address: errand.address,
-          latitude: errand.latitude,
-          longitude: errand.longitude,
-          hours_status: "unknown",
-          windows: null,
-        }
+      ? errand.location_kind === "home"
+        ? { location_kind: "home", address: "Home", name: errand.name }
+        : {
+            name: errand.name,
+            address: errand.address,
+            latitude: errand.latitude,
+            longitude: errand.longitude,
+            hours_status: "unknown",
+            windows: null,
+          }
       : null,
   );
   const [name, setName] = useState(errand?.name ?? "");
@@ -87,6 +93,17 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
     setFormError("");
   }
 
+  function chooseHome(): void {
+    setPlace({ location_kind: "home", address: "Home", name: "Home" });
+    setName("Home");
+    setWindows([editableWindow({ start: `${date}T00:00`, end: `${dateOffset(date, 1)}T00:00` })]);
+    setFixedTime("");
+    setResults(null);
+    setQuery("");
+    setFormError("");
+    setSearchError("");
+  }
+
   function changeWindow(index: number, field: keyof ErrandWindow, value: string): void {
     setWindows((current) =>
       current.map((window, position) =>
@@ -99,6 +116,10 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
     setFormError("");
     if (!place || !name.trim()) {
       setFormError("Select a location and enter an errand name.");
+      return;
+    }
+    if (place.location_kind === "home" && !homeConfigured) {
+      setFormError("Set a home address in Settings or select another location.");
       return;
     }
     const minutes = Number(duration);
@@ -138,9 +159,9 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
     onSave({
       id: errand?.id ?? uniqueId(),
       name: name.trim(),
-      address: place.address,
-      latitude: place.latitude,
-      longitude: place.longitude,
+      ...(place.location_kind === "home"
+        ? { location_kind: "home", address: "Home" }
+        : { address: place.address, latitude: place.latitude, longitude: place.longitude }),
       duration_minutes: minutes,
       windows: timing,
       scheduleMode,
@@ -156,6 +177,18 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
           Cancel
         </button>
       </header>
+      <div className="errand-home-choice">
+        <button type="button" disabled={!homeConfigured || searching} onClick={chooseHome}>
+          Use Home
+        </button>
+        {!homeConfigured ? (
+          <small>
+            <a href="/settings">Set a home address</a> to use Home as a location.
+          </small>
+        ) : (
+          <small>Uses your active route home; no business search needed.</small>
+        )}
+      </div>
       <form
         className="errand-search"
         onSubmit={(event) => {
@@ -224,7 +257,7 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
             <strong>Location</strong>
             <span>{place.address}</span>
           </div>
-          {!results ? <PlaceAttribution /> : null}
+          {!results && place.location_kind !== "home" ? <PlaceAttribution /> : null}
           <div className="errand-form-fields">
             <label className="planner-control">
               Errand name
@@ -275,7 +308,9 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
             </label>
           ) : (
             <>
-              {place.hours_status === "known" ? (
+              {place.location_kind === "home" ? (
+                <p>Available all day by default. Change the window if needed.</p>
+              ) : place.hours_status === "known" ? (
                 <p>Reported business hours are editable. Verify holiday hours before leaving.</p>
               ) : place.hours_status === "closed" ? (
                 <p role="status">
@@ -354,7 +389,7 @@ export function ErrandEditor({ date, errand, onSave, onCancel }: Props) {
           </button>
         </form>
       ) : (
-        <p>Select a search result to set the duration and timing.</p>
+        <p>Choose Home or a search result to set the duration and timing.</p>
       )}
     </section>
   );

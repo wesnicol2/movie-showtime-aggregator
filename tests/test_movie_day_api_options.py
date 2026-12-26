@@ -7,7 +7,7 @@ import movie_showtime_aggregator.api as api
 from movie_showtime_aggregator.models import Screening
 
 
-def call_movie_day(payload: dict) -> tuple[int, dict]:
+def call_movie_day(payload: dict, cookie: str = "") -> tuple[int, dict]:
     captured: dict[str, object] = {}
 
     def start_response(status: str, headers: list[tuple[str, str]]) -> None:
@@ -20,6 +20,7 @@ def call_movie_day(payload: dict) -> tuple[int, dict]:
         "REQUEST_METHOD": "POST",
         "CONTENT_LENGTH": str(len(encoded)),
         "CONTENT_TYPE": "application/json",
+        "HTTP_COOKIE": cookie,
         "wsgi.input": io.BytesIO(encoded),
     }
     body = b"".join(api.application(environ, start_response))

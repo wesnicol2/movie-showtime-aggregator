@@ -768,6 +768,13 @@
   font-size: 12px;
 }
 
+.errand-home-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .errand-editor p,
 .errand-editor small,
 .errand-editor .errand-location span {
