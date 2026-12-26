@@ -25,6 +25,7 @@ interface Props {
   priorityOrder: readonly string[];
   errands: readonly RankedErrand[];
   planDate: string;
+  homeConfigured: boolean;
   screeningsByMovie: ReadonlyMap<string, Screening>;
   availability: MovieAvailabilityResponse | null;
   availabilityError: boolean;
@@ -46,6 +47,7 @@ export function MoviePriorityEditor({
   priorityOrder,
   errands,
   planDate,
+  homeConfigured,
   screeningsByMovie,
   availability,
   availabilityError,
@@ -317,6 +319,7 @@ export function MoviePriorityEditor({
         <ErrandEditor
           key={editingErrand === "new" ? "new" : editingErrand.id}
           date={planDate}
+          homeConfigured={homeConfigured}
           {...(editingErrand === "new" ? {} : { errand: editingErrand })}
           onSave={(errand) => {
             onSaveErrand(errand);

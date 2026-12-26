@@ -1,6 +1,7 @@
+import json
 from dataclasses import replace
 from datetime import date
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import pytest
 from test_movie_day_api_options import StubService, call_movie_day, screening
@@ -93,6 +94,90 @@ def test_movie_day_api_integrates_errands_into_routing_and_score(monkeypatch):
     assert itinerary["legs"][0]["to_showtime_id"] == "errand:shop"
 
 
+@pytest.mark.parametrize("use_browser_home", [False, True])
+@pytest.mark.parametrize("position", ["before", "between", "after"])
+def test_home_errand_uses_active_origin_and_correct_travel(monkeypatch, position, use_browser_home):
+    router = StubRouter()
+    monkeypatch.setattr(
+        api,
+        "_SERVICE",
+        StubService(
+            [
+                replace(
+                    screening("a", "Alpha", 9),
+                    theatre_latitude=THEATER.latitude,
+                    theatre_longitude=THEATER.longitude,
+                ),
+                replace(
+                    screening("b", "Beta", 12),
+                    theatre_latitude=THEATER.latitude,
+                    theatre_longitude=THEATER.longitude,
+                ),
+            ]
+        ),
+    )
+    monkeypatch.setattr(api, "_ROUTER", router)
+    monkeypatch.setattr(api, "_STORE", StubStore())
+    active_home = SHOP if use_browser_home else HOME
+    cookie = (
+        "movie_home=" + quote(json.dumps({"latitude": SHOP.latitude, "longitude": SHOP.longitude}))
+        if use_browser_home
+        else ""
+    )
+    start, end = {
+        "before": ("08:00", "08:20"),
+        "between": ("10:30", "10:50"),
+        "after": ("13:30", "13:50"),
+    }[position]
+    home_errand = {
+        "id": "home-task",
+        "name": "Laundry",
+        "location_kind": "home",
+        "duration_minutes": 20,
+        "windows": [{"start": f"2026-09-10T{start}", "end": f"2026-09-10T{end}"}],
+        "pinned": True,
+    }
+    code, result = call_movie_day(
+        payload(
+            movies=["Alpha", "Beta"],
+            showtime_ids=["a", "b"],
+            target_movie_count=2,
+            errands=[home_errand],
+        ),
+        cookie=cookie,
+    )
+    assert code == 200, result
+    assert set(router.points) == {active_home, THEATER}
+    assert result["total_itineraries"] == 1
+    itinerary = result["itineraries"][0]
+    expected_order = {
+        "before": ["Laundry", "Alpha", "Beta"],
+        "between": ["Alpha", "Laundry", "Beta"],
+        "after": ["Alpha", "Beta", "Laundry"],
+    }
+    assert [stop["name"] for stop in itinerary["stops"]] == expected_order[position]
+    stop = next(stop for stop in itinerary["stops"] if stop["kind"] == "errand")
+    assert stop["address"] == "Home"
+    assert stop["drive_to_minutes"] == stop["drive_home_minutes"] == 0
+    assert itinerary["errand_minutes"] == 20
+    assert itinerary["movies"] == ["Alpha", "Beta"]
+    assert itinerary["travel_minutes"] == {"before": 16, "between": 31, "after": 15}[position]
+    if position == "after":
+        assert itinerary["home_at"] == f"2026-09-10T{end}"
+
+
+def test_home_errand_without_configured_home_rejected_before_upstream(monkeypatch):
+    monkeypatch.setattr(api._STORE, "load", lambda: PersistentSettings())
+    monkeypatch.setattr(
+        api._SERVICE,
+        "get_screenings",
+        lambda *args, **kwargs: pytest.fail("missing home should not call upstream"),
+    )
+    code, result = call_movie_day(payload(errands=[errand(location_kind="home")]))
+    assert code == 400
+    assert "set a home address" in result["error"]
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -101,6 +186,7 @@ def test_movie_day_api_integrates_errands_into_routing_and_score(monkeypatch):
         {"duration_minutes": 721},
         {"latitude": float("nan")},
         {"longitude": 181},
+        {"location_kind": "invalid"},
         {"pinned": "true"},
         {"windows": []},
         {"windows": [{"start": "2026-09-10T09:00", "end": "2026-09-10T09:10"}]},

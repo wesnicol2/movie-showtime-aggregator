@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { dateOffset } from "../src/errands";
 import type { MovieDayPlanRequest } from "../src/types";
 
 function today(): string {
@@ -9,7 +10,12 @@ function today(): string {
 const address = "123 Test Avenue, Phoenix, AZ";
 const business = "Computer Store";
 
-async function mockDay(page: Page, date: string, marketZip = () => "85004"): Promise<void> {
+async function mockDay(
+  page: Page,
+  date: string,
+  marketZip = () => "85004",
+  homeConfigured = true,
+): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem("movie-showtime-aggregator.selected-movies.v1", JSON.stringify(["Alpha"]));
   });
@@ -60,7 +66,7 @@ async function mockDay(page: Page, date: string, marketZip = () => "85004"): Pro
           amc_vendor_key_set: false,
           omdb_api_key_set: false,
           amc_a_list: false,
-          home_configured: true,
+          home_configured: homeConfigured,
         },
         preview_minutes_by_chain: { AMC: 25 },
         enrichment_enabled: true,
@@ -313,4 +319,95 @@ test("unknown hours require manual timing, fixed appointments persist and are ed
   await expect(page.locator(".errand-rank-row").getByText("Errand · 30 min")).toBeVisible();
   await page.getByRole("button", { name: `Remove errand ${business}` }).click();
   await expect(page.locator(".errand-rank-row")).toHaveCount(0);
+});
+
+test("Home needs no search, defaults to the full day, and survives editing and planning", async ({
+  page,
+}) => {
+  const date = today();
+  await mockDay(page, date);
+  let searches = 0;
+  await page.route("**/api/location/places?*", async (route) => {
+    searches += 1;
+    await route.fulfill({ json: { places: [] } });
+  });
+  let submitted: MovieDayPlanRequest | undefined;
+  await page.route("**/api/movie-day", async (route) => {
+    submitted = route.request().postDataJSON() as MovieDayPlanRequest;
+    await route.fulfill({
+      json: {
+        date,
+        selected_movies: ["Alpha"],
+        required_movies: [],
+        runtime_overrides: {},
+        target_movie_count: 1,
+        plannable_movie_count: 1,
+        sort_by: "want",
+        secondary_sort_by: "elapsed",
+        earliest_start: null,
+        latest_end: null,
+        eligible_showings: 1,
+        unplannable_showings: 0,
+        missing_movies: [],
+        missing_required_movies: [],
+        missing_required_errands: [],
+        total_itineraries: 0,
+        offset: 0,
+        limit: 25,
+        has_more: false,
+        minimum_buffer_minutes: 0,
+        routing_available: true,
+        itineraries: [],
+      },
+    });
+  });
+  await page.goto("/plan");
+  await openRanking(page);
+  await page.getByRole("button", { name: "+ Add errand" }).click();
+  await page.getByRole("button", { name: "Use Home" }).click();
+  await expect(page.getByLabel("Errand name")).toHaveValue("Home");
+  await expect(page.getByLabel("Open from")).toHaveValue(`${date}T00:00`);
+  await expect(page.getByLabel("Finish by")).toHaveValue(`${dateOffset(date, 1)}T00:00`);
+  await page.getByLabel("Errand name").fill("Laundry");
+  await page.getByLabel("Duration (minutes)").fill("45");
+  await page.getByLabel("Pin — must include in every itinerary").check();
+  await page.getByRole("button", { name: "Add to ranking" }).click();
+  await expect(page.locator(".errand-rank-row").getByText("Home", { exact: true })).toBeVisible();
+  await page.reload();
+  await openRanking(page);
+  await page.getByRole("button", { name: "Edit Laundry" }).click();
+  await expect(page.getByLabel("Open from")).toHaveValue(`${date}T00:00`);
+  await expect(page.getByLabel("Duration (minutes)")).toHaveValue("45");
+  await page.getByLabel("Timing").selectOption("fixed");
+  await page.getByLabel("Exact start").fill(`${date}T13:00`);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Find itineraries" }).click();
+  await expect
+    .poll(() => submitted?.errands?.[0])
+    .toMatchObject({
+      name: "Laundry",
+      location_kind: "home",
+      address: "Home",
+      duration_minutes: 45,
+      pinned: true,
+      windows: [{ start: `${date}T13:00`, end: `${date}T13:45` }],
+    });
+  expect(submitted?.errands?.[0]).not.toHaveProperty("latitude");
+  expect(submitted?.errands?.[0]).not.toHaveProperty("longitude");
+  expect(submitted?.target_movie_count).toBe(1);
+  expect(searches).toBe(0);
+});
+
+test("Home without a configured route origin directs the user to Settings", async ({ page }) => {
+  await mockDay(page, today(), undefined, false);
+  await page.goto("/plan");
+  await openRanking(page);
+  await page.getByRole("button", { name: "+ Add errand" }).click();
+  const editor = page.getByRole("region", { name: "Add errand" });
+  await expect(editor.getByRole("button", { name: "Use Home" })).toBeDisabled();
+  await expect(editor.getByRole("link", { name: "Set a home address" })).toHaveAttribute(
+    "href",
+    "/settings",
+  );
+  await expect(editor.getByLabel("Business name or address")).toBeEnabled();
 });

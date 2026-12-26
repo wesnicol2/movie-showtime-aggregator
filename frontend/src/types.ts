@@ -159,16 +159,16 @@ export interface ErrandWindow {
   end: string;
 }
 
-export interface MovieDayErrand {
+export type MovieDayErrand = {
   id: string;
   name: string;
-  address: string;
-  latitude: number;
-  longitude: number;
   duration_minutes: number;
   windows: ErrandWindow[];
   pinned: boolean;
-}
+} & (
+  | { location_kind: "home"; address: "Home" }
+  | { location_kind?: "place"; address: string; latitude: number; longitude: number }
+);
 
 export interface ErrandPlace {
   name: string;

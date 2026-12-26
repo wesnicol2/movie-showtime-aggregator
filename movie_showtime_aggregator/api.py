@@ -400,7 +400,9 @@ def _movie_day_response(environ: dict, start_response: Callable, method: str) ->
         show_date = date.fromisoformat(str(raw_date)) if raw_date else date.today()
         movies = _required_string_list(payload, "movies")
         required_movies = _optional_string_list(payload, "required_movies")
-        errands = _movie_day_errands(payload, show_date)
+        stored = _STORE.load()
+        home = _home_point_for_request(environ, stored)
+        errands = _movie_day_errands(payload, show_date, home)
         priority_order = _movie_day_priority_order(payload, movies, errands)
         runtime_overrides = _runtime_overrides(payload, movies)
         showtime_ids = set(_required_string_list(payload, "showtime_ids", allow_empty=True))
@@ -437,8 +439,6 @@ def _movie_day_response(environ: dict, start_response: Callable, method: str) ->
             zip_code=zip_code,
             radius_miles=radius_miles,
         )
-        stored = _STORE.load()
-        home = _home_point_for_request(environ, stored)
         candidates = enrich_travel_times(
             [
                 _apply_runtime_override(
@@ -699,7 +699,9 @@ def _errand_text(entry: dict, label: str, field: str, maximum: int) -> str:
     return value.strip()
 
 
-def _movie_day_errands(payload: dict[str, object], show_date: date) -> list[Errand]:
+def _movie_day_errands(
+    payload: dict[str, object], show_date: date, home: GeoPoint | None
+) -> list[Errand]:
     raw = payload.get("errands", [])
     if not isinstance(raw, list) or len(raw) > MAX_ERRANDS:
         raise ValueError(f"errands must be a list of at most {MAX_ERRANDS} errands")
@@ -717,17 +719,28 @@ def _movie_day_errands(payload: dict[str, object], show_date: date) -> list[Erra
             raise ValueError("errand IDs must be unique")
         seen_ids.add(errand_id)
         name = _errand_text(entry, label, "name", 200)
-        address = _errand_text(entry, label, "address", 600)
-        coords: list[float] = []
-        for field, bound in (("latitude", 90), ("longitude", 180)):
-            value = entry.get(field)
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (float, int))
-                or not -bound <= value <= bound
-            ):
-                raise ValueError(f"{label}.{field} must be a valid coordinate")
-            coords.append(float(value))
+        location_kind = entry.get("location_kind", "place")
+        if location_kind == "home":
+            if home is None:
+                raise ValueError(f"{label}: set a home address in Settings to use Home")
+            # Resolve from the same request-specific origin used by routing.
+            # Don't require geocoding or expose the actual home address to the UI.
+            address, point = "Home", home
+        elif location_kind == "place":
+            address = _errand_text(entry, label, "address", 600)
+            coords: list[float] = []
+            for field, bound in (("latitude", 90), ("longitude", 180)):
+                value = entry.get(field)
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (float, int))
+                    or not -bound <= value <= bound
+                ):
+                    raise ValueError(f"{label}.{field} must be a valid coordinate")
+                coords.append(float(value))
+            point = GeoPoint(*coords)
+        else:
+            raise ValueError(f"{label}.location_kind must be place or home")
         duration = _bounded_integer(
             entry.get("duration_minutes"),
             f"{label}.duration_minutes",
@@ -766,7 +779,7 @@ def _movie_day_errands(payload: dict[str, object], show_date: date) -> list[Erra
                 id=errand_id,
                 name=name,
                 address=address,
-                point=GeoPoint(*coords),
+                point=point,
                 duration_minutes=duration,
                 windows=tuple(sorted(set(windows))),
                 pinned=pinned,
