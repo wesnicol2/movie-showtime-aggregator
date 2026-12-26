@@ -480,8 +480,8 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
 
       {response && !homeConfigured ? (
         <div className="status-strip" role="status">
-          <strong>Warning: no home address is set.</strong> “Home by” falls back to the final
-          {errands.length ? "stop’s" : "movie’s"} end time and does not include travel home.{" "}
+          <strong>Warning: no home address is set.</strong>
+          {` “Home by” falls back to the final ${errands.length ? "stop’s" : "movie’s"} end time and does not include travel home. `}
           <a href="/settings">Set a home address</a> to include the return trip.
         </div>
       ) : null}
