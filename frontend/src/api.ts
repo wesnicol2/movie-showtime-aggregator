@@ -1,6 +1,7 @@
 import { bootstrapLocationCookies } from "./browser-location";
 import { browserDate } from "./show-date";
 import type {
+  ErrandPlace,
   MovieAvailabilityResponse,
   MovieDayItinerary,
   MovieDayPlanRequest,
@@ -178,12 +179,24 @@ async function createAnyMovieDayPlan(request: MovieDayPlanRequest): Promise<Movi
   const pageOffset = request.offset ?? 0;
   const pageLimit = request.limit ?? 50;
   const pageEnd = pageOffset + pageLimit;
-  const exactPlans = await Promise.all(
-    Array.from(
-      { length: Math.max(0, request.movies.length - minimumCount + 1) },
-      (_, index) => minimumCount + index,
-    ).map((targetCount) => collectExactMovieDayPlan(request, targetCount, pageEnd)),
+  const targetCounts = Array.from(
+    { length: Math.max(0, request.movies.length - minimumCount + 1) },
+    (_, index) => minimumCount + index,
   );
+  // Flexible waypoint searches can be substantially more expensive. Do not
+  // launch a separate large DP search for every possible count concurrently.
+  const exactPlans: MovieDayPlanResponse[] = [];
+  if (request.errands?.length) {
+    for (const targetCount of targetCounts) {
+      exactPlans.push(await collectExactMovieDayPlan(request, targetCount, pageEnd));
+    }
+  } else {
+    exactPlans.push(
+      ...(await Promise.all(
+        targetCounts.map((targetCount) => collectExactMovieDayPlan(request, targetCount, pageEnd)),
+      )),
+    );
+  }
   const reference = exactPlans[0];
   if (!reference) {
     throw new Error("Select at least one movie to plan a movie day.");
@@ -269,7 +282,9 @@ function compareItineraries(
   }
   const starts = left.starts_at.localeCompare(right.starts_at);
   if (starts !== 0) return starts;
-  return left.showtime_ids.join("\u0000").localeCompare(right.showtime_ids.join("\u0000"));
+  const stopIds = (value: MovieDayItinerary) =>
+    value.stops?.map((stop) => stop.id) ?? value.showtime_ids;
+  return stopIds(left).join("\u0000").localeCompare(stopIds(right).join("\u0000"));
 }
 
 function compareMetric(
@@ -323,4 +338,13 @@ export function findNearbyLocation(latitude: number, longitude: number): Promise
 
 export function geocodeBrowserHome(address: string): Promise<GeocodedHome> {
   return requestJson<GeocodedHome>(`/api/location/geocode?${new URLSearchParams({ address })}`);
+}
+
+export function searchErrandPlaces(
+  query: string,
+  date: string,
+): Promise<{ places: ErrandPlace[] }> {
+  return requestJson<{ places: ErrandPlace[] }>(
+    `/api/location/places?${new URLSearchParams({ q: query, date })}`,
+  );
 }

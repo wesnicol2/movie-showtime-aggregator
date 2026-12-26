@@ -14,6 +14,51 @@ SORT_DRIVING = "driving"
 SORT_HOME = "home"
 SORT_WANT = "want"
 SORT_MODES = {SORT_ELAPSED, SORT_DRIVING, SORT_HOME, SORT_WANT}
+MAX_ERRANDS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class Errand:
+    id: str
+    name: str
+    address: str
+    point: GeoPoint
+    duration_minutes: int
+    # Each window denotes an inclusive earliest start and latest permitted end.
+    windows: tuple[tuple[datetime, datetime], ...]
+    pinned: bool
+
+    @property
+    def priority_key(self) -> str:
+        return f"errand:{self.id}"
+
+
+@dataclass(frozen=True, slots=True)
+class MovieDayStop:
+    id: str
+    kind: str
+    name: str
+    theatre: str
+    address: str | None
+    starts_at: datetime
+    ends_at: datetime
+    runtime_minutes: int
+    drive_to_minutes: int | None
+    drive_home_minutes: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "name": self.name,
+            "theatre": self.theatre,
+            "address": self.address,
+            "starts_at": self.starts_at.isoformat(timespec="minutes"),
+            "ends_at": self.ends_at.isoformat(timespec="minutes"),
+            "runtime_minutes": self.runtime_minutes,
+            "drive_to_minutes": self.drive_to_minutes,
+            "drive_home_minutes": self.drive_home_minutes,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +99,12 @@ class MovieDayItinerary:
     travel_minutes: int
     waiting_minutes: int
     legs: tuple[MovieDayLeg, ...]
+    stops: tuple[MovieDayStop, ...] = ()
+    errand_minutes: int = 0
+    dropped_errands: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "showtime_ids": list(self.showtime_ids),
             "movies": list(self.movies),
             "dropped_movies": list(self.dropped_movies),
@@ -74,6 +122,15 @@ class MovieDayItinerary:
             "waiting_minutes": self.waiting_minutes,
             "legs": [leg.to_dict() for leg in self.legs],
         }
+        if self.stops:
+            payload.update(
+                {
+                    "stops": [stop.to_dict() for stop in self.stops],
+                    "errand_minutes": self.errand_minutes,
+                    "dropped_errands": list(self.dropped_errands),
+                }
+            )
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +149,7 @@ class MovieDayPlan:
     offset: int
     limit: int
     itineraries: tuple[MovieDayItinerary, ...]
+    missing_required_errands: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -105,6 +163,7 @@ class MovieDayPlan:
             "unplannable_showings": self.unplannable_showings,
             "missing_movies": list(self.missing_movies),
             "missing_required_movies": list(self.missing_required_movies),
+            "missing_required_errands": list(self.missing_required_errands),
             "total_itineraries": self.total_itineraries,
             "offset": self.offset,
             "limit": self.limit,
@@ -147,6 +206,9 @@ def plan_movie_day(
     minimum_buffer_minutes: int = 0,
     offset: int = 0,
     limit: int = 50,
+    errands: list[Errand] | None = None,
+    priority_order: list[str] | None = None,
+    home_point: GeoPoint | None = None,
 ) -> MovieDayPlan:
     movies = tuple(dict.fromkeys(movie.strip() for movie in selected_movies if movie.strip()))
     if not movies:
@@ -205,6 +267,29 @@ def plan_movie_day(
     present = {screening.movie for screening in candidates}
     missing_movies = tuple(movie for movie in movies if movie not in present)
     missing_required_movies = tuple(movie for movie in required if movie not in present)
+    if errands:
+        # Imported here to keep the original movie-only algorithm independent.
+        from .errand_planner import plan_with_errands
+
+        return plan_with_errands(
+            candidates,
+            movies,
+            required,
+            errands,
+            priority_order,
+            travel_minutes,
+            target=target,
+            home_point=home_point,
+            home_configured=home_configured,
+            earliest_start=earliest_start,
+            latest_end=latest_end,
+            sort_by=sort_by,
+            secondary_sort=secondary_sort,
+            minimum_buffer_minutes=minimum_buffer_minutes,
+            offset=offset,
+            limit=limit,
+            unplannable_showings=len(relevant) - len(timed),
+        )
     movie_bits = {movie: 1 << index for index, movie in enumerate(movies)}
     required_mask = sum(movie_bits[movie] for movie in required)
     movie_scores = {movie: len(movies) - index for index, movie in enumerate(movies)}

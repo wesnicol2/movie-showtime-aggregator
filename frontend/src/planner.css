@@ -489,3 +489,8 @@
     gap: 4px 8px;
   }
 }
+
+.planner-errand .planner-showing-copy > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
