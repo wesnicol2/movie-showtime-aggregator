@@ -1,4 +1,4 @@
-/* Fit the calendar to the available viewport; only the time grid scrolls. */
+/* Give the calendar the viewport, with a minimum usable timeline on short screens. */
 .app-shell:has(.movie-calendar) {
   display: flex;
   flex-direction: column;
@@ -10,18 +10,62 @@
   flex-shrink: 0;
 }
 
+.app-shell:has(.movie-calendar-expanded) > .app-header {
+  display: none;
+}
+
 .app-main:has(> .movie-calendar) {
   display: flex;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
 }
 
-.movie-calendar {
+.workspace.movie-calendar {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  padding: 8px;
+}
+
+.movie-calendar .workspace-bar {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 0;
+  margin: 0;
+}
+
+.movie-calendar .workspace-bar h1 {
+  font-size: clamp(18px, 2.5vw, 26px);
+  line-height: 1.2;
+}
+
+.movie-calendar .workflow-subtitle {
+  margin: 2px 0 0;
+}
+
+.movie-calendar-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.movie-calendar-header-actions > button,
+.movie-calendar-toolbar > button {
+  padding: 5px 8px;
+  min-height: 34px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.movie-calendar-toolbar > button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .movie-calendar > :not(.movie-calendar-scroll) {
@@ -29,25 +73,34 @@
 }
 
 .movie-calendar > .showcase-filters {
-  max-height: 25dvh;
+  max-height: 22dvh;
   overflow: auto;
+  margin: 0 0 4px;
+  padding: 6px;
+  gap: 5px;
 }
 
 .movie-calendar-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 12px 0;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.movie-calendar .result-strip {
+  min-height: 0;
+  padding: 3px 6px;
+  border: 0;
 }
 
 .movie-calendar-scroll {
   overflow: auto;
   flex: 1;
-  min-height: 0;
+  min-height: 55dvh;
   min-width: 0;
-  overscroll-behavior: contain;
-  border: 1px solid currentColor;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
 }
 
@@ -78,7 +131,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 48px;
+  height: 38px;
   background: var(--panel);
   color: var(--text);
 }

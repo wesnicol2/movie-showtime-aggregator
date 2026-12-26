@@ -4,8 +4,10 @@ import { fetchScreenings } from "./api";
 import { readBrowserSettings } from "./browser-location";
 import { ExperienceDeviationChips } from "./components/ExperienceDeviationChips";
 import { TicketLink } from "./components/TicketLink";
+import { addLocalMinutes } from "./errands";
 import {
   deleteMoviePlan,
+  itineraryStops,
   PLANNER_STORAGE_KEY,
   PLANNER_UPDATED_EVENT,
   readSavedMoviePlans,
@@ -352,15 +354,23 @@ function SavedPlanDetails({
     verification?.status === "valid" || verification?.status === "changed"
       ? verification.ticketUrls
       : undefined;
-  const screenings = plan.itinerary.showtime_ids
-    .map((id) => {
-      const saved = screeningById.get(id);
+  const refreshedScreenings = new Map(
+    [...screeningById].map(([id, saved]) => {
       const freshUrl = freshTicketUrls?.[id];
-      return saved && freshUrl ? { ...saved, amc_source_url: freshUrl } : saved;
-    })
-    .filter((screening): screening is Screening => screening !== undefined);
-  const leaveHome = screenings[0]?.leave_home;
-  const homeAt = plan.itinerary.home_at ?? screenings[screenings.length - 1]?.home_arrival ?? null;
+      return [id, freshUrl ? { ...saved, amc_source_url: freshUrl } : saved];
+    }),
+  );
+  const stops = itineraryStops(plan.itinerary, refreshedScreenings);
+  const screenings = stops.flatMap(({ screening }) => (screening ? [screening] : []));
+  const firstStop = plan.itinerary.stops?.[0];
+  const leaveHome = firstStop
+    ? firstStop.drive_to_minutes !== null
+      ? addLocalMinutes(firstStop.starts_at, -firstStop.drive_to_minutes)
+      : null
+    : screenings[0]?.leave_home;
+  const homeAt = plan.itinerary.stops?.length
+    ? plan.itinerary.home_at
+    : (plan.itinerary.home_at ?? screenings[screenings.length - 1]?.home_arrival ?? null);
   const knownTicketTotal =
     screenings.length > 0 && screenings.every((screening) => screening.ticket_price !== null)
       ? screenings.reduce((total, screening) => total + (screening.ticket_price ?? 0), 0)
@@ -374,7 +384,13 @@ function SavedPlanDetails({
             {formatTime(leaveHome ?? plan.itinerary.starts_at)}–
             {formatTime(homeAt ?? plan.itinerary.ends_at)}
           </strong>
-          <span>{leaveHome && homeAt ? "door to door" : "movie window"}</span>
+          <span>
+            {leaveHome && homeAt
+              ? "door to door"
+              : plan.itinerary.errand_minutes
+                ? "itinerary window"
+                : "movie window"}
+          </span>
         </div>
         <div className="planner-plan-metrics">
           <span>
@@ -383,6 +399,11 @@ function SavedPlanDetails({
           <span>
             <strong>{formatDuration(plan.itinerary.movie_minutes)}</strong> movies
           </span>
+          {plan.itinerary.errand_minutes ? (
+            <span>
+              <strong>{formatDuration(plan.itinerary.errand_minutes)}</strong> errands
+            </span>
+          ) : null}
           <span>
             <strong>{formatDuration(plan.itinerary.waiting_minutes)}</strong> free
           </span>
@@ -402,14 +423,33 @@ function SavedPlanDetails({
       </div>
 
       <ol className="planner-showing-list">
-        {screenings.map((screening, index) => {
-          const runtime = plan.runtimeOverrides[screening.movie] ?? screening.runtime_minutes;
+        {stops.map(({ stop, screening }, index) => {
           const leg = index > 0 ? plan.itinerary.legs[index - 1] : undefined;
+          if (stop.kind === "errand") {
+            return (
+              <Fragment key={stop.id}>
+                {leg ? <TimelineGap leg={leg} /> : null}
+                <li className="planner-showing planner-errand">
+                  <time>{formatTime(stop.starts_at)}</time>
+                  <div className="planner-showing-copy">
+                    <strong>{stop.name}</strong>
+                    <span>
+                      Errand{stop.runtime_minutes ? ` · ${stop.runtime_minutes} min` : ""} ·
+                      finishes {formatTime(stop.ends_at)}
+                    </span>
+                    <span>{stop.address}</span>
+                  </div>
+                </li>
+              </Fragment>
+            );
+          }
+          if (!screening) return null;
+          const runtime = plan.runtimeOverrides[screening.movie] ?? screening.runtime_minutes;
           return (
             <Fragment key={screening.showtime_id}>
               {leg ? <TimelineGap leg={leg} /> : null}
               <li className="planner-showing">
-                <time>{formatTime(screening.actual_start ?? screening.advertised_start)}</time>
+                <time>{formatTime(stop.starts_at)}</time>
                 <div className="planner-showing-copy">
                   <strong>{screening.movie}</strong>
                   <span>
@@ -458,7 +498,11 @@ function TimelineGap({ leg }: { leg: MovieDayLeg }) {
         {leg.drive_minutes > 0 ? (
           <span className="drive-label">{formatDuration(leg.drive_minutes)} driving</span>
         ) : (
-          <span>Same theater</span>
+          <span>
+            {leg.from_showtime_id.startsWith("errand:") || leg.to_showtime_id.startsWith("errand:")
+              ? "Same location"
+              : "Same theater"}
+          </span>
         )}
         {freeMinutes > 0 ? <span>{formatDuration(freeMinutes)} free</span> : null}
       </div>

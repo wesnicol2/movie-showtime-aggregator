@@ -1,4 +1,4 @@
-import type { MovieDayItinerary, Screening, ScreeningLocation } from "./types";
+import type { MovieDayItinerary, MovieDayStop, Screening, ScreeningLocation } from "./types";
 
 export const PLANNER_STORAGE_KEY = "movie-showtime-aggregator.planner.v1";
 export const PLANNER_UPDATED_EVENT = "movie-showtime-aggregator:planner-updated";
@@ -71,4 +71,37 @@ function parseSavedMoviePlan(value: unknown): SavedMoviePlan | null {
     return null;
   }
   return candidate as SavedMoviePlan;
+}
+
+// Older locked itineraries predate mixed stops. Preserve their existing movie
+// sequence; new snapshots contain the full chronological route including errands.
+export function itineraryStops(
+  itinerary: MovieDayItinerary,
+  screeningById: ReadonlyMap<string, Screening>,
+): Array<{ stop: MovieDayStop; screening: Screening | undefined }> {
+  if (itinerary.stops?.length) {
+    return itinerary.stops.map((stop) => ({
+      stop,
+      screening: stop.kind === "movie" ? screeningById.get(stop.id) : undefined,
+    }));
+  }
+  return itinerary.showtime_ids.flatMap((id) => {
+    const screening = screeningById.get(id);
+    if (!screening) return [];
+    return [
+      {
+        stop: {
+          id,
+          kind: "movie" as const,
+          name: screening.movie,
+          address: null,
+          starts_at: screening.actual_start ?? screening.advertised_start,
+          ends_at: screening.estimated_end ?? itinerary.ends_at,
+          drive_to_minutes: screening.drive_to_minutes,
+          drive_home_minutes: screening.drive_home_minutes,
+        },
+        screening,
+      },
+    ];
+  });
 }

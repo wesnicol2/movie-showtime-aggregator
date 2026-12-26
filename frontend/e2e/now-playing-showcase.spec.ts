@@ -478,10 +478,27 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
     });
   }
   await assertPinnedDates();
+  const calendar = page.locator(".movie-calendar-scroll");
+  const navigation = page.getByRole("navigation", { name: "Primary" });
+  await expect(navigation).toBeHidden();
+  for (const width of [375, 820, 1280]) {
+    await page.setViewportSize({ width, height: 720 });
+    const bounds = await calendar.boundingBox();
+    expect(bounds?.width).toBeGreaterThan(width - 24);
+    expect(bounds?.height).toBeGreaterThan(720 * 0.7);
+    expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(width);
+    await assertPinnedDates();
+  }
+  await page.getByRole("button", { name: "Show navigation" }).click();
+  await expect(navigation).toBeVisible();
+  await page.getByRole("button", { name: "Expand calendar" }).click();
+  await expect(navigation).toBeHidden();
   await page.getByRole("button", { name: "Day", exact: true }).click();
   await expect(events).toHaveCount(3);
   await assertPinnedDates();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.setViewportSize({ width: 375, height: 650 });
+  expect((await calendar.boundingBox())?.height).toBeGreaterThan(650 * 0.54);
   await page.getByRole("button", { name: "Filter Chain" }).click();
   await page
     .getByRole("dialog", { name: "Chain filter" })
@@ -490,6 +507,7 @@ test("movie calendar inherits filters, isolates edits, and shows the selected fi
   await expect(events).toHaveCount(4);
   await page.getByRole("button", { name: "Close filter" }).click();
   await page.getByRole("button", { name: "Back to showtimes" }).click();
+  await expect(navigation).toBeVisible();
   await expect(page.getByTestId("showcase-movie")).toHaveCount(1);
   await expect(page.getByTestId("showcase-movie")).toContainText("3 showtimes");
 });

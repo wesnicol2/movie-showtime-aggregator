@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 
+import { errandPriorityId, errandTimingLabel, MAX_ERRANDS, type RankedErrand } from "../errands";
 import {
   availabilityForMovie,
   movieAvailabilityText,
@@ -14,12 +15,17 @@ import {
 } from "../movie-availability";
 import type { MovieAvailabilityResponse, Screening } from "../types";
 import "../movie-priority-drag.css";
+import { ErrandEditor } from "./ErrandEditor";
 
 const LONG_PRESS_MS = 450;
 const HOLD_MOVE_TOLERANCE_PX = 8;
 
 interface Props {
   movies: readonly string[];
+  priorityOrder: readonly string[];
+  errands: readonly RankedErrand[];
+  planDate: string;
+  homeConfigured: boolean;
   screeningsByMovie: ReadonlyMap<string, Screening>;
   availability: MovieAvailabilityResponse | null;
   availabilityError: boolean;
@@ -27,7 +33,10 @@ interface Props {
   pinnedMovies: readonly string[];
   defaultRuntimeByMovie: Readonly<Record<string, number | null>>;
   runtimeOverrides: Readonly<Record<string, number>>;
-  onMove: (movie: string, direction: -1 | 1) => void;
+  onMove: (item: string, destinationIndex: number) => void;
+  onSaveErrand: (errand: RankedErrand) => void;
+  onRemoveErrand: (id: string) => void;
+  onToggleErrandPin: (id: string) => void;
   onTogglePinned: (movie: string) => void;
   onRemoveMovie: (movie: string) => void;
   onRuntimeOverrideChange: (movie: string, minutes: number | null) => void;
@@ -35,6 +44,10 @@ interface Props {
 
 export function MoviePriorityEditor({
   movies,
+  priorityOrder,
+  errands,
+  planDate,
+  homeConfigured,
   screeningsByMovie,
   availability,
   availabilityError,
@@ -43,6 +56,9 @@ export function MoviePriorityEditor({
   defaultRuntimeByMovie,
   runtimeOverrides,
   onMove,
+  onSaveErrand,
+  onRemoveErrand,
+  onToggleErrandPin,
   onTogglePinned,
   onRemoveMovie,
   onRuntimeOverrideChange,
@@ -64,6 +80,8 @@ export function MoviePriorityEditor({
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [letterboxdRatings, setLetterboxdRatings] = useState<Record<string, number | null>>({});
   const requestedRatings = useRef(new Set<string>());
+  const [editingErrand, setEditingErrand] = useState<"new" | RankedErrand | null>(null);
+  const errandsByKey = new Map(errands.map((errand) => [errandPriorityId(errand), errand]));
 
   useEffect(() => {
     for (const movie of movies) {
@@ -97,7 +115,6 @@ export function MoviePriorityEditor({
     [],
   );
 
-  if (movies.length === 0) return null;
   const pinned = new Set(pinnedMovies);
 
   function clearPendingTimer(): void {
@@ -107,13 +124,11 @@ export function MoviePriorityEditor({
   }
 
   function moveMovieToIndex(movie: string, destinationIndex: number): void {
-    const currentIndex = movies.indexOf(movie);
-    const boundedDestination = Math.max(0, Math.min(destinationIndex, movies.length - 1));
+    const currentIndex = priorityOrder.indexOf(movie);
+    const boundedDestination = Math.max(0, Math.min(destinationIndex, priorityOrder.length - 1));
     if (currentIndex < 0 || currentIndex === boundedDestination) return;
 
-    const direction: -1 | 1 = boundedDestination < currentIndex ? -1 : 1;
-    const steps = Math.abs(boundedDestination - currentIndex);
-    for (let step = 0; step < steps; step += 1) onMove(movie, direction);
+    onMove(movie, boundedDestination);
   }
 
   function rowElements(): HTMLElement[] {
@@ -124,9 +139,9 @@ export function MoviePriorityEditor({
 
   function activateDrag(movie: string, pointerId: number): void {
     if (activePointerId.current !== pointerId || pendingMovieRef.current !== movie) return;
-    const sourceIndex = movies.indexOf(movie);
+    const sourceIndex = priorityOrder.indexOf(movie);
     const rows = rowElements();
-    if (sourceIndex < 0 || rows.length !== movies.length) return;
+    if (sourceIndex < 0 || rows.length !== priorityOrder.length) return;
 
     const bounds = rows.map((row) => row.getBoundingClientRect());
     rowCentersRef.current = bounds.map((rect) => rect.top + rect.height / 2);
@@ -171,7 +186,7 @@ export function MoviePriorityEditor({
 
   function beginDrag(event: PointerEvent<HTMLButtonElement>, movie: string): void {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    const index = movies.indexOf(movie);
+    const index = priorityOrder.indexOf(movie);
     if (index < 0) return;
 
     event.preventDefault();
@@ -243,14 +258,14 @@ export function MoviePriorityEditor({
   }
 
   function handleDragKeyDown(event: KeyboardEvent<HTMLButtonElement>, movie: string): void {
-    const index = movies.indexOf(movie);
+    const index = priorityOrder.indexOf(movie);
     if (index < 0) return;
     if (event.key === "ArrowUp" && index > 0) {
       event.preventDefault();
-      onMove(movie, -1);
-    } else if (event.key === "ArrowDown" && index < movies.length - 1) {
+      onMove(movie, index - 1);
+    } else if (event.key === "ArrowDown" && index < priorityOrder.length - 1) {
       event.preventDefault();
-      onMove(movie, 1);
+      onMove(movie, index + 1);
     } else if (event.key === "Home" && index > 0) {
       event.preventDefault();
       moveMovieToIndex(movie, 0);
@@ -276,21 +291,49 @@ export function MoviePriorityEditor({
       <header>
         <div>
           <p className="eyebrow">MOVIE PRIORITY</p>
-          <h2 id="movie-priority-heading">Rank what you want to see</h2>
+          <h2 id="movie-priority-heading">Rank movies and errands</h2>
         </div>
-        <span className="movie-priority-pinned-count">{pinnedMovies.length} pinned</span>
+        <div className="errand-actions">
+          <span className="movie-priority-pinned-count">
+            {pinnedMovies.length + errands.filter((errand) => errand.pinned).length} pinned
+          </span>
+          <button
+            type="button"
+            disabled={errands.length >= MAX_ERRANDS || editingErrand !== null}
+            onClick={() => setEditingErrand("new")}
+          >
+            + Add errand
+          </button>
+        </div>
       </header>
       <p className="movie-priority-help" id="movie-priority-help">
-        Higher-ranked movies are worth more want points. Press and hold the three-line handle until
-        the movie lifts, then drag it into place; use Top to jump a movie to #1. Pin a movie to
-        require it in every itinerary. Future showtimes count listings after this day, not predicted
-        theater exit dates. Use × to remove a movie from this day. Runtime overrides replace the
-        fetched runtime for Movie Day planning; clear an override to use the fetched value again.
+        Higher-ranked items are worth more want points. Hold and drag the handle to reorder, or use
+        Top to move an item to #1. Pin a movie or errand to require it in every itinerary. Errands
+        don't count toward the number of movies. Use × to remove an item. Future showtimes are
+        published listings, not predicted theater exit dates.
       </p>
+      {errands.length >= MAX_ERRANDS ? (
+        <p className="movie-priority-help">Up to {MAX_ERRANDS} errands per day.</p>
+      ) : null}
+      {editingErrand !== null ? (
+        <ErrandEditor
+          key={editingErrand === "new" ? "new" : editingErrand.id}
+          date={planDate}
+          homeConfigured={homeConfigured}
+          {...(editingErrand === "new" ? {} : { errand: editingErrand })}
+          onSave={(errand) => {
+            onSaveErrand(errand);
+            setEditingErrand(null);
+          }}
+          onCancel={() => setEditingErrand(null)}
+        />
+      ) : null}
       <ol className="movie-priority-list" ref={listRef} aria-describedby="movie-priority-help">
-        {movies.map((movie, index) => {
-          const isPinned = pinned.has(movie);
-          const wantScore = movies.length - index;
+        {priorityOrder.map((movie, index) => {
+          const errand = errandsByKey.get(movie);
+          const itemName = errand?.name ?? movie;
+          const isPinned = errand?.pinned ?? pinned.has(movie);
+          const wantScore = priorityOrder.length - index;
           const runtimeOverride = runtimeOverrides[movie];
           const defaultRuntime = defaultRuntimeByMovie[movie] ?? null;
           const screening = screeningsByMovie.get(movie);
@@ -321,6 +364,7 @@ export function MoviePriorityEditor({
             draggingMovie !== null && dragDestinationIndex === index && !isDragging;
           const shift = rowShift(index);
           const rowClasses = [
+            errand ? "errand-rank-row" : "",
             isPressing ? "is-pressing" : "",
             isDragging ? "is-dragging" : "",
             isDropTarget ? "is-drop-target" : "",
@@ -343,102 +387,125 @@ export function MoviePriorityEditor({
             >
               <span className="movie-priority-rank">#{index + 1}</span>
               <div className="movie-priority-title">
-                <strong>{movie}</strong>
+                <strong>{itemName}</strong>
                 <span>
                   {wantScore} want point{wantScore === 1 ? "" : "s"}
                 </span>
-                <div className="movie-priority-ratings">
-                  <RatingItem
-                    label="Rotten Tomatoes"
-                    value={
-                      screening?.rotten_tomatoes_score === null ||
-                      screening?.rotten_tomatoes_score === undefined
-                        ? "—"
-                        : `${screening.rotten_tomatoes_score}%`
-                    }
-                    href={screening?.rotten_tomatoes_url}
-                  />
-                  <RatingItem
-                    label="Metacritic"
-                    value={
-                      screening?.metacritic_score === null ||
-                      screening?.metacritic_score === undefined
-                        ? "—"
-                        : `${screening.metacritic_score}/100`
-                    }
-                    href={screening?.metacritic_url}
-                  />
-                  <RatingItem
-                    label="Letterboxd"
-                    value={
-                      letterboxdScore === undefined || letterboxdScore === null
-                        ? "—"
-                        : `${letterboxdScore.toFixed(2)}/5`
-                    }
-                    href={letterboxdUrl}
-                  />
-                </div>
-                <div
-                  className={`movie-priority-availability${limitedListings ? " is-limited" : ""}`}
-                  title={`Published listings after ${shortAvailabilityDate(selectedDate)}${
-                    availability
-                      ? ` through ${shortAvailabilityDate(availability.window_end)}`
-                      : " (next 14 days)"
-                  }. Not a predicted theater exit date.`}
-                >
-                  {limitedListings ? (
-                    <strong>
-                      {later?.scheduled_days === 0
-                        ? "No later showtimes listed"
-                        : "Few chances listed"}
-                    </strong>
-                  ) : null}
-                  {!limitedListings || later?.scheduled_days !== 0 ? (
-                    <span>{movieAvailabilityText(later, availability, availabilityError)}</span>
-                  ) : null}
-                  {later?.last_scheduled_date ? (
-                    <span>Last listed {shortAvailabilityDate(later.last_scheduled_date)}</span>
-                  ) : null}
-                </div>
+                {errand ? (
+                  <div className="errand-rank-details">
+                    <span>{errand.address}</span>
+                    <span>{errandTimingLabel(errand, planDate)}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="movie-priority-ratings">
+                      <RatingItem
+                        label="Rotten Tomatoes"
+                        value={
+                          screening?.rotten_tomatoes_score === null ||
+                          screening?.rotten_tomatoes_score === undefined
+                            ? "—"
+                            : `${screening.rotten_tomatoes_score}%`
+                        }
+                        href={screening?.rotten_tomatoes_url}
+                      />
+                      <RatingItem
+                        label="Metacritic"
+                        value={
+                          screening?.metacritic_score === null ||
+                          screening?.metacritic_score === undefined
+                            ? "—"
+                            : `${screening.metacritic_score}/100`
+                        }
+                        href={screening?.metacritic_url}
+                      />
+                      <RatingItem
+                        label="Letterboxd"
+                        value={
+                          letterboxdScore === undefined || letterboxdScore === null
+                            ? "—"
+                            : `${letterboxdScore.toFixed(2)}/5`
+                        }
+                        href={letterboxdUrl}
+                      />
+                    </div>
+                    <div
+                      className={`movie-priority-availability${limitedListings ? " is-limited" : ""}`}
+                      title={`Published listings after ${shortAvailabilityDate(selectedDate)}${
+                        availability
+                          ? ` through ${shortAvailabilityDate(availability.window_end)}`
+                          : " (next 14 days)"
+                      }. Not a predicted theater exit date.`}
+                    >
+                      {limitedListings ? (
+                        <strong>
+                          {later?.scheduled_days === 0
+                            ? "No later showtimes listed"
+                            : "Few chances listed"}
+                        </strong>
+                      ) : null}
+                      {!limitedListings || later?.scheduled_days !== 0 ? (
+                        <span>{movieAvailabilityText(later, availability, availabilityError)}</span>
+                      ) : null}
+                      {later?.last_scheduled_date ? (
+                        <span>Last listed {shortAvailabilityDate(later.last_scheduled_date)}</span>
+                      ) : null}
+                    </div>
+                  </>
+                )}
               </div>
-              <label className="movie-runtime-editor">
-                <span>Runtime</span>
-                <span className="movie-runtime-input">
-                  <input
-                    type="number"
-                    min="1"
-                    max="600"
-                    step="1"
-                    inputMode="numeric"
-                    aria-label={`${movie} runtime minutes`}
-                    value={runtimeOverride ?? ""}
-                    placeholder={defaultRuntime === null ? "Set" : String(defaultRuntime)}
-                    onChange={(event) => {
-                      const raw = event.currentTarget.value;
-                      if (raw === "") {
-                        onRuntimeOverrideChange(movie, null);
-                        return;
-                      }
-                      const minutes = Number(raw);
-                      if (Number.isInteger(minutes)) onRuntimeOverrideChange(movie, minutes);
-                    }}
-                  />
-                  <span>min</span>
-                </span>
-                <small>
-                  {runtimeOverride !== undefined
-                    ? "Manual override"
-                    : defaultRuntime === null
-                      ? "Unknown — set manually"
-                      : `Fetched ${defaultRuntime} min`}
-                </small>
-              </label>
+              {errand ? (
+                <div className="movie-runtime-editor errand-duration">
+                  <span>Errand · {errand.duration_minutes} min</span>
+                  <button
+                    type="button"
+                    disabled={editingErrand !== null}
+                    aria-label={`Edit ${itemName}`}
+                    onClick={() => setEditingErrand(errand)}
+                  >
+                    Edit
+                  </button>
+                </div>
+              ) : (
+                <label className="movie-runtime-editor">
+                  <span>Runtime</span>
+                  <span className="movie-runtime-input">
+                    <input
+                      type="number"
+                      min="1"
+                      max="600"
+                      step="1"
+                      inputMode="numeric"
+                      aria-label={`${movie} runtime minutes`}
+                      value={runtimeOverride ?? ""}
+                      placeholder={defaultRuntime === null ? "Set" : String(defaultRuntime)}
+                      onChange={(event) => {
+                        const raw = event.currentTarget.value;
+                        if (raw === "") {
+                          onRuntimeOverrideChange(movie, null);
+                          return;
+                        }
+                        const minutes = Number(raw);
+                        if (Number.isInteger(minutes)) onRuntimeOverrideChange(movie, minutes);
+                      }}
+                    />
+                    <span>min</span>
+                  </span>
+                  <small>
+                    {runtimeOverride !== undefined
+                      ? "Manual override"
+                      : defaultRuntime === null
+                        ? "Unknown — set manually"
+                        : `Fetched ${defaultRuntime} min`}
+                  </small>
+                </label>
+              )}
               <button
                 type="button"
                 className={isPinned ? "movie-pin is-pinned" : "movie-pin"}
                 aria-pressed={isPinned}
-                aria-label={`${isPinned ? "Unpin" : "Pin"} ${movie}`}
-                onClick={() => onTogglePinned(movie)}
+                aria-label={`${isPinned ? "Unpin" : "Pin"} ${itemName}`}
+                onClick={() => (errand ? onToggleErrandPin(errand.id) : onTogglePinned(movie))}
               >
                 {isPinned ? "Pinned" : "Pin"}
               </button>
@@ -446,7 +513,7 @@ export function MoviePriorityEditor({
                 <button
                   type="button"
                   className="movie-priority-drag-handle"
-                  aria-label={`Hold and drag ${movie} to reorder`}
+                  aria-label={`Hold and drag ${itemName} to reorder`}
                   title="Hold, then drag to reorder"
                   onPointerDown={(event) => beginDrag(event, movie)}
                   onPointerMove={(event) => continueDrag(event, movie)}
@@ -461,7 +528,7 @@ export function MoviePriorityEditor({
                 <button
                   type="button"
                   className="movie-priority-top"
-                  aria-label={`Move ${movie} up; send to top`}
+                  aria-label={`Move ${itemName} up; send to top`}
                   title="Send to top"
                   disabled={index === 0}
                   onClick={() => moveMovieToIndex(movie, 0)}
@@ -471,9 +538,17 @@ export function MoviePriorityEditor({
                 <button
                   type="button"
                   className="movie-priority-remove"
-                  aria-label={`Remove ${movie} from wanted movies`}
-                  title="Remove from wanted movies"
-                  onClick={() => onRemoveMovie(movie)}
+                  aria-label={
+                    errand ? `Remove errand ${itemName}` : `Remove ${movie} from wanted movies`
+                  }
+                  title={errand ? "Remove errand" : "Remove from wanted movies"}
+                  onClick={() => {
+                    if (errand) {
+                      if (editingErrand !== "new" && editingErrand?.id === errand.id)
+                        setEditingErrand(null);
+                      onRemoveErrand(errand.id);
+                    } else onRemoveMovie(movie);
+                  }}
                 >
                   ×
                 </button>

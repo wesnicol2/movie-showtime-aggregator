@@ -5,10 +5,25 @@ import { ExperienceDeviationChips } from "./components/ExperienceDeviationChips"
 import { MovieDayControlBar } from "./components/MovieDayControlBar";
 import { MoviePriorityEditor } from "./components/MoviePriorityEditor";
 import { TicketLink } from "./components/TicketLink";
+import {
+  EMPTY_ERRAND_PREFERENCES,
+  type ErrandPreferences,
+  errandPriorityId,
+  MAX_ERRANDS,
+  persistErrandPreferences,
+  type RankedErrand,
+  readErrandPreferences,
+  toErrandRequest,
+} from "./errands";
 import { useMovieAvailability } from "./movie-availability";
 import { MAX_MOVIES_PER_DAY } from "./movie-limits";
 import "./movie-day.css";
-import { readSavedMoviePlans, savedMoviePlanForDate, saveMoviePlan } from "./planner";
+import {
+  itineraryStops,
+  readSavedMoviePlans,
+  savedMoviePlanForDate,
+  saveMoviePlan,
+} from "./planner";
 import {
   activeFacetCount,
   EMPTY_SCREENING_FACETS,
@@ -61,6 +76,8 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
   const [secondarySortBy, setSecondarySortBy] = useState<MovieDaySort>("elapsed");
   const [moviePreferences, setMoviePreferences] =
     useState<MovieDayPreferences>(readMovieDayPreferences);
+  const [errandPreferences, setErrandPreferences] =
+    useState<ErrandPreferences>(readErrandPreferences);
   const [plan, setPlan] = useState<MovieDayPlanResponse | null>(null);
   const [planSignature, setPlanSignature] = useState("");
   const [planError, setPlanError] = useState<string | null>(null);
@@ -69,6 +86,10 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
   const [prioritiesOpen, setPrioritiesOpen] = useState(false);
 
   const responseDate = response?.date ?? "";
+  const errandScope =
+    responseDate && response?.market_zip ? `${responseDate}|${response.market_zip}` : "";
+  const dayErrandPreferences = errandPreferences[errandScope] ?? EMPTY_ERRAND_PREFERENCES;
+  const errands = dayErrandPreferences.errands;
   const allScreenings = useMemo(() => response?.screenings ?? [], [response]);
   const savedPlans = useMemo(() => readSavedMoviePlans(), []);
   const currentPlanMovies = useMemo(
@@ -96,10 +117,17 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
     );
   }, [allScreenings, currentPlanMovies, plannedElsewhere, selectedMovies]);
   const overLimit = availableSelectedMovies.length > MAX_MOVIES_PER_DAY;
-  const rankedMovies = useMemo(
-    () => reconcileMovieRanking(moviePreferences.ranking, availableSelectedMovies),
-    [availableSelectedMovies, moviePreferences.ranking],
-  );
+  const priorityOrder = useMemo(() => {
+    const movies = reconcileMovieRanking(moviePreferences.ranking, availableSelectedMovies);
+    return reconcileMovieRanking(errands.length > 0 ? dayErrandPreferences.ranking : movies, [
+      ...movies,
+      ...errands.map(errandPriorityId),
+    ]);
+  }, [availableSelectedMovies, moviePreferences.ranking, dayErrandPreferences.ranking, errands]);
+  const rankedMovies = useMemo(() => {
+    const selected = new Set(availableSelectedMovies);
+    return priorityOrder.filter((item) => selected.has(item));
+  }, [priorityOrder, availableSelectedMovies]);
   const pinnedMovies = useMemo(() => {
     const selected = new Set(availableSelectedMovies);
     return moviePreferences.pinned.filter((movie) => selected.has(movie));
@@ -153,6 +181,9 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
     .map((movie) => `${movie}:${runtimeOverrides[movie] ?? ""}`)
     .join("|");
   const inputSignature = [
+    errandScope,
+    JSON.stringify(errands),
+    JSON.stringify(priorityOrder),
     minimumBuffer,
     activeShowingFilters,
     targetCount,
@@ -182,6 +213,10 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
   }, [moviePreferences]);
 
   useEffect(() => {
+    persistErrandPreferences(errandPreferences);
+  }, [errandPreferences]);
+
+  useEffect(() => {
     if (
       status === "ready" &&
       typeof targetMovieCount === "number" &&
@@ -206,34 +241,72 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
       setSavedItineraryKey(null);
       return;
     }
-    const saved = savedMoviePlanForDate(responseDate);
+    const saved = savedMoviePlanForDate(responseDate, response?.market_zip);
     setSavedItineraryKey(saved ? itineraryKey(saved.itinerary) : null);
-  }, [responseDate]);
+  }, [responseDate, response?.market_zip]);
 
-  function moveMovie(movie: string, direction: -1 | 1): void {
+  function movePriority(item: string, destination: number): void {
+    const index = priorityOrder.indexOf(item);
+    if (
+      index < 0 ||
+      destination < 0 ||
+      destination >= priorityOrder.length ||
+      destination === index
+    )
+      return;
+    const nextVisible = [...priorityOrder];
+    nextVisible.splice(index, 1);
+    nextVisible.splice(destination, 0, item);
+    const visibleMovies = new Set(availableSelectedMovies);
+    if (errands.length > 0) {
+      updateDayErrands(errands, nextVisible);
+    }
     setMoviePreferences((current) => {
       const ranking = reconcileMovieRanking(current.ranking, selectedMovies);
-      const visible = ranking.filter((value) => availableSelectedMovies.includes(value));
-      const index = visible.indexOf(movie);
-      const destination = index + direction;
-      if (index < 0 || destination < 0 || destination >= visible.length) return current;
-      const nextVisible = [...visible];
-      const currentMovie = nextVisible[index];
-      const destinationMovie = nextVisible[destination];
-      if (currentMovie === undefined || destinationMovie === undefined) return current;
-      nextVisible[index] = destinationMovie;
-      nextVisible[destination] = currentMovie;
-
-      const visibleMovies = new Set(availableSelectedMovies);
+      const nextMovies = nextVisible.filter((value) => visibleMovies.has(value));
       let visibleIndex = 0;
       const nextRanking = ranking.map((value) => {
         if (!visibleMovies.has(value)) return value;
-        const replacement = nextVisible[visibleIndex];
+        const replacement = nextMovies[visibleIndex];
         visibleIndex += 1;
         return replacement ?? value;
       });
       return { ...current, ranking: nextRanking };
     });
+  }
+
+  function updateDayErrands(nextErrands: RankedErrand[], ranking: string[]): void {
+    if (!errandScope) return;
+    setErrandPreferences((current) => {
+      const next = { ...current };
+      if (nextErrands.length) next[errandScope] = { errands: nextErrands, ranking };
+      else delete next[errandScope];
+      return next;
+    });
+  }
+
+  function saveErrand(errand: RankedErrand): void {
+    const existing = errands.some((candidate) => candidate.id === errand.id);
+    if (!existing && errands.length >= MAX_ERRANDS) return;
+    const next = existing
+      ? errands.map((candidate) => (candidate.id === errand.id ? errand : candidate))
+      : [...errands, errand];
+    const ranking = existing ? priorityOrder : [...priorityOrder, errandPriorityId(errand)];
+    updateDayErrands(next, ranking);
+  }
+
+  function removeErrand(id: string): void {
+    updateDayErrands(
+      errands.filter((errand) => errand.id !== id),
+      priorityOrder.filter((item) => item !== `errand:${id}`),
+    );
+  }
+
+  function toggleErrandPin(id: string): void {
+    updateDayErrands(
+      errands.map((errand) => (errand.id === id ? { ...errand, pinned: !errand.pinned } : errand)),
+      [...priorityOrder],
+    );
   }
 
   function togglePinned(movie: string): void {
@@ -294,6 +367,12 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
         date: response.date,
         movies: rankedMovies,
         required_movies: pinnedMovies,
+        ...(errands.length > 0
+          ? {
+              errands: errands.map(toErrandRequest),
+              priority_order: priorityOrder,
+            }
+          : {}),
         runtime_overrides: runtimeOverrides,
         showtime_ids: eligibleScreenings.map((screening) => screening.showtime_id),
         target_movie_count: targetCount,
@@ -316,7 +395,7 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
   }
 
   function saveItinerary(itinerary: MovieDayItinerary): void {
-    if (!response) return;
+    if (!response || planSignature !== inputSignature) return;
     const screenings = itinerary.showtime_ids
       .map((showtimeId) => screeningById.get(showtimeId))
       .filter((screening): screening is Screening => screening !== undefined);
@@ -401,8 +480,8 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
 
       {response && !homeConfigured ? (
         <div className="status-strip" role="status">
-          <strong>Warning: no home address is set.</strong> “Home by” falls back to the final
-          movie’s end time and does not include travel home.{" "}
+          <strong>Warning: no home address is set.</strong>
+          {` “Home by” falls back to the final ${errands.length ? "stop’s" : "movie’s"} end time and does not include travel home. `}
           <a href="/settings">Set a home address</a> to include the return trip.
         </div>
       ) : null}
@@ -411,10 +490,18 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
         className="movie-day-priority-advanced"
         onToggle={(event) => setPrioritiesOpen(event.currentTarget.open)}
       >
-        <summary className="movie-day-detail-summary">Movie priorities & runtimes</summary>
-        {prioritiesOpen ? (
+        <summary className="movie-day-detail-summary">
+          <span>Movie priorities & runtimes</span>
+          <span> · Errands{errands.length ? ` (${errands.length})` : ""}</span>
+        </summary>
+        {prioritiesOpen && responseDate ? (
           <MoviePriorityEditor
+            key={errandScope}
             movies={rankedMovies}
+            priorityOrder={priorityOrder}
+            errands={errands}
+            planDate={responseDate}
+            homeConfigured={homeConfigured}
             screeningsByMovie={screeningByMovie}
             availability={laterAvailability}
             availabilityError={laterError}
@@ -422,7 +509,10 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
             pinnedMovies={pinnedMovies}
             defaultRuntimeByMovie={defaultRuntimeByMovie}
             runtimeOverrides={runtimeOverrides}
-            onMove={moveMovie}
+            onMove={movePriority}
+            onSaveErrand={saveErrand}
+            onRemoveErrand={removeErrand}
+            onToggleErrandPin={toggleErrandPin}
             onTogglePinned={togglePinned}
             onRemoveMovie={removeMovie}
             onRuntimeOverrideChange={setRuntimeOverride}
@@ -445,7 +535,10 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
             <span>{formatDate(response.date)}</span>
             <span>{availableSelectedMovies.length} candidate movies</span>
             <span>{targetCount === "any" ? "Any valid count" : `${targetCount} to watch`}</span>
-            <span>{pinnedMovies.length} pinned</span>
+            <span>
+              {pinnedMovies.length + errands.filter((errand) => errand.pinned).length} pinned
+            </span>
+            {errands.length ? <span>{errands.length} errands</span> : null}
             <span>{Object.keys(runtimeOverrides).length} runtime overrides</span>
             <span>{eligibleScreenings.length} candidate showings</span>
             <span>{activeFilterCount} active Screening filters</span>
@@ -453,17 +546,19 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
             {bounds.endNextDay ? <span>End time is next day</span> : null}
           </div>
           <p>
-            Rank candidate movies from most to least wanted. With N candidate movies, #1 is worth N
-            points, #2 is worth N−1, and so on; pinned movies are mandatory. Each positive screening
-            experience deviation adds one want point and each negative deviation removes one. Manual
-            runtimes replace fetched runtimes when calculating end times and itinerary feasibility.
-            Watch “Any” mixes every feasible movie count under the same filters. Results are
-            globally ranked by the chosen primary objective and use Secondary sort to break ties.
+            Rank candidate movies and errands from most to least wanted. With N ranked items, #1 is
+            worth N points, #2 is worth N−1, and so on; pinned items are mandatory. Errands do not
+            count toward the number of movies and must finish inside their availability windows.
+            Each positive screening experience deviation adds one want point and each negative
+            deviation removes one. Manual runtimes replace fetched runtimes when calculating end
+            times and itinerary feasibility. Watch “Any” mixes every feasible movie count under the
+            same filters. Results are globally ranked by the chosen primary objective and use
+            Secondary sort to break ties.
           </p>
         </details>
       ) : null}
 
-      {plan ? (
+      {plan && planSignature === inputSignature ? (
         <>
           <div className="result-strip planner-results" aria-live="polite">
             <strong>{plan.total_itineraries}</strong>{" "}
@@ -503,23 +598,34 @@ export function MovieDayPage({ onBack, onLocked }: Props) {
             </div>
           ) : null}
 
+          {plan.missing_required_errands?.length ? (
+            <p className="empty-state">
+              Pinned errands with no available time or route:{" "}
+              {plan.missing_required_errands.join(", ")}. Edit their timing or location, or unpin
+              them.
+            </p>
+          ) : null}
+
           {!plan.routing_available ? (
             <div className="status-strip error" role="status">
-              Theater routing is unavailable; only same-theater connections could be evaluated.
+              {errands.length
+                ? "Location routing is unavailable; only same-location connections could be evaluated."
+                : "Theater routing is unavailable; only same-theater connections could be evaluated."}
             </div>
           ) : null}
 
           {plan.missing_required_movies.length === 0 && plan.total_itineraries === 0 ? (
             <p className="empty-state">
-              No itinerary satisfies the current pinned-movie, time, travel, and transfer-buffer
-              constraints.
+              No itinerary satisfies the current{" "}
+              {errands.length ? "pinned movie or errand" : "pinned-movie"}, time, travel, and
+              transfer-buffer constraints.
             </p>
           ) : null}
 
           <div className="itinerary-list">
             {plan.itineraries.map((itinerary, index) => (
               <ItineraryCard
-                key={itinerary.showtime_ids.join("|")}
+                key={itineraryKey(itinerary)}
                 itinerary={itinerary}
                 number={plan.offset + index + 1}
                 screeningById={screeningById}
@@ -573,9 +679,8 @@ function ItineraryCard({
   saved: boolean;
   onSave: () => void;
 }) {
-  const screenings = itinerary.showtime_ids
-    .map((showtimeId) => screeningById.get(showtimeId))
-    .filter((screening): screening is Screening => screening !== undefined);
+  const stops = itineraryStops(itinerary, screeningById);
+  const droppedItems = [...itinerary.dropped_movies, ...(itinerary.dropped_errands ?? [])];
   const experienceAdjustment = itinerary.experience_adjustment ?? 0;
 
   return (
@@ -586,8 +691,8 @@ function ItineraryCard({
           <strong>
             {formatTime(itinerary.starts_at)}–{formatTime(itinerary.ends_at)}
           </strong>
-          {itinerary.dropped_movies.length ? (
-            <span className="dropped-movies">Skipped: {itinerary.dropped_movies.join(", ")}</span>
+          {droppedItems.length ? (
+            <span className="dropped-movies">Skipped: {droppedItems.join(", ")}</span>
           ) : null}
         </div>
         <div className="itinerary-summary">
@@ -600,6 +705,7 @@ function ItineraryCard({
           <span>{formatDuration(itinerary.elapsed_minutes)} total</span>
           <span>Home at {itinerary.home_at ? formatTime(itinerary.home_at) : "not available"}</span>
           <span>{itinerary.travel_minutes} min driving</span>
+          {itinerary.errand_minutes ? <span>{itinerary.errand_minutes} min errands</span> : null}
           <span>{itinerary.waiting_minutes} min free</span>
           <button type="button" onClick={onSave} aria-label={`Lock in option ${number}`}>
             {saved ? "Locked in" : "Lock in itinerary"}
@@ -607,15 +713,34 @@ function ItineraryCard({
         </div>
       </header>
       <ol>
-        {screenings.map((screening, index) => {
+        {stops.map(({ stop, screening }, index) => {
           const leg = index > 0 ? itinerary.legs[index - 1] : undefined;
+          if (stop.kind === "errand") {
+            return (
+              <li key={stop.id}>
+                {leg ? <TransferTimeline leg={leg} /> : null}
+                <div className="showing-line errand-stop-line">
+                  <time>{formatTime(stop.starts_at)}</time>
+                  <div>
+                    <strong>{stop.name}</strong>
+                    <span>
+                      Errand{stop.runtime_minutes ? ` · ${stop.runtime_minutes} min` : ""} ·
+                      finishes {formatTime(stop.ends_at)}
+                    </span>
+                    <span>{stop.address}</span>
+                  </div>
+                </div>
+              </li>
+            );
+          }
+          if (!screening) return null;
           const runtimeOverride = runtimeOverrides[screening.movie];
           const runtime = runtimeOverride ?? screening.runtime_minutes;
           return (
             <li key={screening.showtime_id}>
               {leg ? <TransferTimeline leg={leg} /> : null}
               <div className="showing-line">
-                <time>{formatTime(screening.actual_start ?? screening.advertised_start)}</time>
+                <time>{formatTime(stop.starts_at)}</time>
                 <div>
                   <strong>{screening.movie}</strong>
                   <span>
@@ -638,6 +763,10 @@ function TransferTimeline({ leg }: { leg: MovieDayItinerary["legs"][number] }) {
   const driveMinutes = Math.max(0, leg.drive_minutes);
   const spareMinutes = Math.max(0, leg.gap_minutes - driveMinutes);
   const totalMinutes = driveMinutes + spareMinutes;
+  const sameLocation =
+    leg.from_showtime_id.startsWith("errand:") || leg.to_showtime_id.startsWith("errand:")
+      ? "Same location"
+      : "Same theater";
   // A shared, gently compressed time scale keeps separate itinerary gaps comparable.
   // Within a gap, both phases still share exactly the same pixels-per-minute ratio.
   const totalHeight =
@@ -675,13 +804,13 @@ function TransferTimeline({ leg }: { leg: MovieDayItinerary["legs"][number] }) {
         ) : null}
         {spareMinutes > 0 ? (
           <div className="transfer-phase" style={{ minHeight: spareHeight }}>
-            {driveMinutes === 0 ? <span>Same theater</span> : null}
+            {driveMinutes === 0 ? <span>{sameLocation}</span> : null}
             <span>{spareMinutes} min spare</span>
           </div>
         ) : driveMinutes > 0 ? (
           <span className="transfer-zero-spare">0 min spare</span>
         ) : (
-          <span className="transfer-zero-spare">Same theater · 0 min spare</span>
+          <span className="transfer-zero-spare">{sameLocation} · 0 min spare</span>
         )}
       </div>
     </div>
@@ -780,7 +909,10 @@ function sortLabel(sortBy: MovieDaySort): string {
 }
 
 function itineraryKey(itinerary: MovieDayItinerary): string {
-  return itinerary.showtime_ids.join("|");
+  return JSON.stringify(
+    itinerary.stops?.map((stop) => [stop.id, stop.starts_at, stop.ends_at]) ??
+      itinerary.showtime_ids,
+  );
 }
 
 function dayBounds(
