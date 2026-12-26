@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 import urllib.error
 import urllib.parse
@@ -11,7 +12,11 @@ from time import monotonic, sleep
 
 from .location import GeoPoint
 
-NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org"
+NOMINATIM_BASE_URL = os.environ.get(
+    "NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org"
+).rstrip("/")
+PLACE_SEARCH_TTL_SECONDS = 6 * 60 * 60
+PLACE_SEARCH_CACHE_SIZE = 128
 OSRM_BASE_URL = "https://router.project-osrm.org"
 USER_AGENT = (
     "movie-showtime-aggregator/1.0 (https://github.com/wesnicol2/movie-showtime-aggregator)"
@@ -37,6 +42,7 @@ class AddressGeocoder:
     def __init__(self, *, timeout_seconds: int = 10) -> None:
         self.timeout_seconds = timeout_seconds
         self._cache: dict[str, GeocodedAddress] = {}
+        self._place_cache: dict[str, tuple[float, list]] = {}
         self._lock = threading.Lock()
         self._last_request_started = 0.0
 
@@ -51,39 +57,17 @@ class AddressGeocoder:
             if cached is not None:
                 return cached
 
-            wait_seconds = 1.0 - (monotonic() - self._last_request_started)
-            if wait_seconds > 0:
-                sleep(wait_seconds)
-            self._last_request_started = monotonic()
-
-            query = urllib.parse.urlencode(
+            payload = self._lookup(
+                "search",
                 {
                     "q": normalized,
                     "format": "jsonv2",
                     "limit": 1,
                     "countrycodes": "us",
                     "addressdetails": 1,
-                }
-            )
-            request = urllib.request.Request(
-                f"{NOMINATIM_BASE_URL}/search?{query}",
-                headers={
-                    "Accept": "application/json",
-                    "User-Agent": USER_AGENT,
                 },
+                "address lookup",
             )
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                    payload = json.loads(response.read())
-            except urllib.error.HTTPError as exc:
-                raise GeocodingError(f"address lookup returned HTTP {exc.code}") from exc
-            except (
-                urllib.error.URLError,
-                TimeoutError,
-                OSError,
-                json.JSONDecodeError,
-            ) as exc:
-                raise GeocodingError(f"address lookup failed: {exc}") from exc
 
             result = _parse_geocode_payload(payload)
             self._cache[cache_key] = result
@@ -92,30 +76,17 @@ class AddressGeocoder:
     def reverse(self, point: GeoPoint) -> tuple[GeocodedAddress, str | None, str]:
         # Only used after explicit or previously granted browser location consent.
         with self._lock:
-            wait_seconds = 1.0 - (monotonic() - self._last_request_started)
-            if wait_seconds > 0:
-                sleep(wait_seconds)
-            self._last_request_started = monotonic()
-            params = urllib.parse.urlencode(
+            payload = self._lookup(
+                "reverse",
                 {
                     "lat": point.latitude,
                     "lon": point.longitude,
                     "format": "jsonv2",
                     "addressdetails": 1,
                     "zoom": 18,
-                }
+                },
+                "location lookup",
             )
-            request = urllib.request.Request(
-                f"{NOMINATIM_BASE_URL}/reverse?{params}",
-                headers={"Accept": "application/json", "User-Agent": USER_AGENT},
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                    payload = json.loads(response.read())
-            except urllib.error.HTTPError as exc:
-                raise GeocodingError(f"location lookup returned HTTP {exc.code}") from exc
-            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-                raise GeocodingError(f"location lookup failed: {exc}") from exc
         if not isinstance(payload, dict) or not isinstance(payload.get("address"), dict):
             raise GeocodingError("No address was found for this location")
         address = payload["address"]
@@ -133,6 +104,70 @@ class AddressGeocoder:
         state = str(address.get("state") or "")
         label = str(payload.get("display_name") or f"{city}, {state}").strip()
         return GeocodedAddress(point, label), zip_code, ", ".join(filter(None, (city, state)))
+
+    def search_places(
+        self,
+        query: str,
+        *,
+        center: GeoPoint | None = None,
+        radius_miles: float = 25,
+    ) -> list:
+        """Search on explicit submit, sharing the address/reverse throttle and cache."""
+        normalized = " ".join(query.split())
+        if not 2 <= len(normalized) <= 300:
+            raise ValueError("enter a place or address between 2 and 300 characters")
+        params: dict[str, str | int] = {
+            "q": normalized,
+            "format": "jsonv2",
+            "limit": 8,
+            "countrycodes": "us",
+            "addressdetails": 1,
+            "extratags": 1,
+            "accept-language": "en",
+        }
+        if center is not None:
+            # Bias results to the selected movie market without excluding a
+            # deliberately entered address outside the theater search radius.
+            lat_span = radius_miles / 69
+            lon_span = lat_span / max(math.cos(math.radians(center.latitude)), 0.01)
+            west = max(-180, center.longitude - lon_span)
+            east = min(180, center.longitude + lon_span)
+            south = max(-90, center.latitude - lat_span)
+            north = min(90, center.latitude + lat_span)
+            params["viewbox"] = f"{west:.4f},{north:.4f},{east:.4f},{south:.4f}"
+        key = urllib.parse.urlencode({**params, "q": normalized.casefold()})
+        with self._lock:
+            cached = self._place_cache.get(key)
+            if cached is not None and cached[0] > monotonic():
+                return cached[1]
+            payload = self._lookup("search", params, "place lookup")
+            if not isinstance(payload, list):
+                raise GeocodingError("place lookup returned an unexpected response")
+            if len(self._place_cache) >= PLACE_SEARCH_CACHE_SIZE and key not in self._place_cache:
+                oldest = min(self._place_cache, key=lambda entry: self._place_cache[entry][0])
+                del self._place_cache[oldest]
+            self._place_cache[key] = (monotonic() + PLACE_SEARCH_TTL_SECONDS, payload)
+            return payload
+
+    def _lookup(self, path: str, params: dict, label: str) -> object:
+        # Caller holds the lock for request coalescing and one request/second
+        # across all interactive Nominatim uses in this server process.
+        wait_seconds = 1.0 - (monotonic() - self._last_request_started)
+        if wait_seconds > 0:
+            sleep(wait_seconds)
+        self._last_request_started = monotonic()
+        query = urllib.parse.urlencode(params)
+        request = urllib.request.Request(
+            f"{NOMINATIM_BASE_URL}/{path}?{query}",
+            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            raise GeocodingError(f"{label} returned HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise GeocodingError(f"{label} failed: {exc}") from exc
 
 
 class OsrmRouter:

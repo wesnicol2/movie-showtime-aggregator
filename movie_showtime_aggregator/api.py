@@ -32,7 +32,8 @@ from .letterboxd import letterboxd_rating
 from .location import GeoPoint, LocationError, ZipLocator, distance_miles
 from .metadata import OMDB_DAILY_LIMIT, OmdbClient
 from .models import Screening
-from .planner import plan_movie_day, theatre_points
+from .places import search_places
+from .planner import MAX_ERRANDS, Errand, plan_movie_day, theatre_points
 from .poster_cache import PosterCache
 from .provider_cache import ProviderCache
 from .routing import AddressGeocoder, GeocodingError, OsrmRouter, RoutingError
@@ -98,11 +99,13 @@ def application(environ: dict, start_response: Callable) -> Iterable[bytes]:
             start_response, 200, _start_refresh(zip_code, radius, previews), method
         )
 
-    if path in {"/api/location/nearby", "/api/location/geocode"}:
+    if path in {"/api/location/nearby", "/api/location/geocode", "/api/location/places"}:
         if method not in {"GET", "HEAD"}:
             return _json_response(start_response, 405, {"error": "method not allowed"}, method)
         if path.endswith("/nearby"):
             return _nearby_location_response(environ, start_response, method)
+        if path.endswith("/places"):
+            return _places_location_response(environ, start_response, method)
         return _geocode_location_response(environ, start_response, method)
 
     if path == "/api/cache/status":
@@ -397,6 +400,8 @@ def _movie_day_response(environ: dict, start_response: Callable, method: str) ->
         show_date = date.fromisoformat(str(raw_date)) if raw_date else date.today()
         movies = _required_string_list(payload, "movies")
         required_movies = _optional_string_list(payload, "required_movies")
+        errands = _movie_day_errands(payload, show_date)
+        priority_order = _movie_day_priority_order(payload, movies, errands)
         runtime_overrides = _runtime_overrides(payload, movies)
         showtime_ids = set(_required_string_list(payload, "showtime_ids", allow_empty=True))
         target_movie_count = _bounded_integer(
@@ -447,7 +452,12 @@ def _movie_day_response(environ: dict, start_response: Callable, method: str) ->
             _ROUTER,
         )
         try:
-            travel = _ROUTER.travel_matrix(theatre_points(candidates))
+            points = theatre_points(candidates)
+            if errands:
+                points.extend(errand.point for errand in errands)
+                if home is not None:
+                    points.append(home)
+            travel = _ROUTER.travel_matrix(points)
             routing_available = True
         except RoutingError:
             travel = {}
@@ -466,6 +476,9 @@ def _movie_day_response(environ: dict, start_response: Callable, method: str) ->
             minimum_buffer_minutes=minimum_buffer_minutes,
             offset=offset,
             limit=limit,
+            errands=errands,
+            priority_order=priority_order,
+            home_point=home,
         )
     except (ValueError, FandangoError, LocationError) as exc:
         status = 503 if isinstance(exc, (FandangoError, LocationError)) else 400
@@ -679,6 +692,107 @@ def _optional_string_list(payload: dict[str, object], field: str) -> list[str]:
     return _required_string_list(payload, field, allow_empty=True)
 
 
+def _errand_text(entry: dict, label: str, field: str, maximum: int) -> str:
+    value = entry.get(field)
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= maximum:
+        raise ValueError(f"{label}.{field} must contain 1-{maximum} characters")
+    return value.strip()
+
+
+def _movie_day_errands(payload: dict[str, object], show_date: date) -> list[Errand]:
+    raw = payload.get("errands", [])
+    if not isinstance(raw, list) or len(raw) > MAX_ERRANDS:
+        raise ValueError(f"errands must be a list of at most {MAX_ERRANDS} errands")
+    day_start = datetime.combine(show_date, datetime.min.time())
+    day_end = day_start + timedelta(days=2)
+    errands: list[Errand] = []
+    seen_ids: set[str] = set()
+    for index, entry in enumerate(raw):
+        label = f"errands[{index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{label} must be an object")
+
+        errand_id = _errand_text(entry, label, "id", 100)
+        if errand_id in seen_ids:
+            raise ValueError("errand IDs must be unique")
+        seen_ids.add(errand_id)
+        name = _errand_text(entry, label, "name", 200)
+        address = _errand_text(entry, label, "address", 600)
+        coords: list[float] = []
+        for field, bound in (("latitude", 90), ("longitude", 180)):
+            value = entry.get(field)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (float, int))
+                or not -bound <= value <= bound
+            ):
+                raise ValueError(f"{label}.{field} must be a valid coordinate")
+            coords.append(float(value))
+        duration = _bounded_integer(
+            entry.get("duration_minutes"),
+            f"{label}.duration_minutes",
+            minimum=1,
+            maximum=720,
+        )
+        pinned = entry.get("pinned", False)
+        if not isinstance(pinned, bool):
+            raise ValueError(f"{label}.pinned must be a boolean")
+        raw_windows = entry.get("windows")
+        if not isinstance(raw_windows, list) or not 1 <= len(raw_windows) <= 8:
+            raise ValueError(f"{label}.windows must contain 1-8 time windows")
+        windows: list[tuple[datetime, datetime]] = []
+        for window in raw_windows:
+            if not isinstance(window, dict):
+                raise ValueError(f"{label}.windows must contain start/end objects")
+            start = _optional_datetime(window.get("start"), f"{label}.windows.start")
+            end = _optional_datetime(window.get("end"), f"{label}.windows.end")
+            if (
+                start is None
+                or end is None
+                or not day_start <= start < end <= day_end
+                or end - start < timedelta(minutes=duration)
+                or start.second
+                or start.microsecond
+                or end.second
+                or end.microsecond
+            ):
+                raise ValueError(
+                    f"{label}.windows must be minute-aligned, on the planning day or next day, "
+                    "and long enough to complete the errand"
+                )
+            windows.append((start, end))
+        errands.append(
+            Errand(
+                id=errand_id,
+                name=name,
+                address=address,
+                point=GeoPoint(*coords),
+                duration_minutes=duration,
+                windows=tuple(sorted(set(windows))),
+                pinned=pinned,
+            )
+        )
+    return errands
+
+
+def _movie_day_priority_order(
+    payload: dict[str, object], movies: list[str], errands: list[Errand]
+) -> list[str] | None:
+    if "priority_order" not in payload:
+        return None
+    order = payload["priority_order"]
+    expected = [*movies, *(f"errand:{errand.id}" for errand in errands)]
+    if (
+        not isinstance(order, list)
+        or any(not isinstance(value, str) for value in order)
+        or len(order) != len(expected)
+        or len(set(order)) != len(order)
+        or set(order) != set(expected)
+    ):
+        raise ValueError("priority_order must contain each selected movie and errand exactly once")
+    return order
+
+
 def _runtime_overrides(payload: dict[str, object], movies: list[str]) -> dict[str, int]:
     raw = payload.get("runtime_overrides", {})
     if raw is None:
@@ -871,6 +985,32 @@ def _geocode_location_response(
         },
         method,
     )
+
+
+def _places_location_response(
+    environ: dict,
+    start_response: Callable,
+    method: str,
+) -> Iterable[bytes]:
+    query = parse_qs(environ.get("QUERY_STRING", ""))
+    try:
+        search = query.get("q", [""])[0].strip()
+        if not 2 <= len(search) <= 300:
+            raise ValueError("Enter a business name or address (2-300 characters)")
+        show_date = date.fromisoformat(query.get("date", [""])[0])
+        zip_code, radius = _location_from_request(environ, query)
+        places = search_places(
+            search,
+            show_date,
+            geocoder=_GEOCODER,
+            center=_safe_zip_point(zip_code),
+            radius_miles=radius,
+        )
+    except ValueError as exc:
+        return _json_response(start_response, 400, {"error": str(exc)}, method)
+    except (GeocodingError, LocationError) as exc:
+        return _json_response(start_response, 503, {"error": str(exc)}, method)
+    return _json_response(start_response, 200, {"places": places}, method)
 
 
 def _parse_enrichment_enabled(value: object) -> bool:

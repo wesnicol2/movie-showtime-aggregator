@@ -707,3 +707,167 @@
     padding-left: 35px;
   }
 }
+
+/* Errands share the movie ranking but keep their location and time constraints explicit. */
+.errand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.errand-actions > button,
+.errand-duration > button,
+.errand-editor button {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.movie-priority-list li.errand-rank-row {
+  border-left: 3px solid var(--accent);
+}
+
+.errand-rank-details {
+  display: grid;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.movie-priority-title .errand-rank-details span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.errand-duration button {
+  align-self: start;
+}
+
+.errand-editor {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel-raised);
+}
+
+.errand-editor header,
+.errand-location {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.errand-location {
+  justify-content: flex-start;
+  font-size: 12px;
+}
+
+.errand-editor p,
+.errand-editor small,
+.errand-editor .errand-location span {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.errand-editor a.errand-attribution {
+  color: var(--accent);
+}
+
+.errand-search,
+.errand-form-fields,
+.errand-window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.errand-window {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+}
+
+.errand-window button {
+  padding-inline: 8px;
+}
+
+.errand-place-results {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.errand-place-results button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.errand-editor .errand-place-results button span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.errand-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.errand-form .planner-control input {
+  background: var(--panel);
+}
+
+.errand-required {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.errand-window-add {
+  justify-self: start;
+}
+
+.errand-editor .errand-error {
+  color: var(--danger);
+}
+
+.showing-line.errand-stop-line > div > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .errand-form-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .errand-window {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .errand-window > label {
+    grid-column: 1;
+  }
+
+  .errand-window > button {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}

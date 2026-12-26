@@ -154,10 +154,50 @@ export interface MovieDayLeg {
   route_source_url: string;
 }
 
+export interface ErrandWindow {
+  start: string;
+  end: string;
+}
+
+export interface MovieDayErrand {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  duration_minutes: number;
+  windows: ErrandWindow[];
+  pinned: boolean;
+}
+
+export interface ErrandPlace {
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  windows: ErrandWindow[] | null;
+  hours_status: "known" | "unknown" | "closed";
+}
+
+export interface MovieDayStop {
+  id: string;
+  kind: "movie" | "errand";
+  name: string;
+  address: string | null;
+  starts_at: string;
+  ends_at: string;
+  runtime_minutes?: number;
+  drive_to_minutes: number | null;
+  drive_home_minutes: number | null;
+}
+
 export interface MovieDayItinerary {
   showtime_ids: string[];
   movies: string[];
   dropped_movies: string[];
+  dropped_errands?: string[];
+  stops?: MovieDayStop[];
+  errand_minutes?: number;
   base_want_score?: number;
   experience_adjustment?: number;
   want_score: number;
@@ -186,6 +226,7 @@ export interface MovieDayPlanResponse {
   unplannable_showings: number;
   missing_movies: string[];
   missing_required_movies: string[];
+  missing_required_errands?: string[];
   total_itineraries: number;
   offset: number;
   limit: number;
@@ -199,6 +240,8 @@ export interface MovieDayPlanRequest {
   date: string;
   movies: string[];
   required_movies: string[];
+  errands?: MovieDayErrand[];
+  priority_order?: string[];
   runtime_overrides: Record<string, number>;
   showtime_ids: string[];
   target_movie_count: MovieDayTargetCount;
